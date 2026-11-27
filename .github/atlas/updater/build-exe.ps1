@@ -23,7 +23,7 @@ try {
         '--workpath', (Join-Path $repo 'out\updater-work'),
         '--specpath', (Join-Path $repo 'out\updater-work'),
         '--paths', $here,
-        '--hidden-import', 'core', '--hidden-import', 'gui'
+        '--hidden-import', 'core', '--hidden-import', 'gui', '--hidden-import', 'i18n'
     )
     if (Test-Path $icon) { $args += @('--icon', $icon) }
     $versionFile = Join-Path $here 'version_info.txt'
