@@ -1,0 +1,71 @@
+name: Build Hunter's Atlas Mod (Windows x64)
+
+on:
+  push:
+    branches:
+      - atlas-mod-0.1.3
+    paths:
+      - '.github/workflows/atlas-mod.yml'
+      - 'source/**'
+      - 'bbport-native-mod.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-mod-build
+  cancel-in-progress: true
+
+jobs:
+  build-mod:
+    name: Build hunters_atlas.dll
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 CLANG64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git
+            zip
+            unzip
+            mingw-w64-clang-x86_64-toolchain
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-sdl3
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-zlib
+            mingw-w64-clang-x86_64-nlohmann-json
+
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          cmake -S source/bbport-native-mod -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++
+
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --parallel
+
+      - name: Show module details
+        shell: msys2 {0}
+        run: |
+          ls -l build/hunters_atlas.dll
+          sha256sum build/hunters_atlas.dll
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: hunters_atlas-dll
+          path: build/hunters_atlas.dll
+          if-no-files-found: error
