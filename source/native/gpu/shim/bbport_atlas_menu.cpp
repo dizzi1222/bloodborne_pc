@@ -62,6 +62,11 @@ uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) 
     // Stick clicks use the same logical sample stream as the other map buttons.
     // SDL button events are still used for the optional shoulder chord.
     const bool toggle_map = BbMap::ShortcutMode() == 3 && (rising & left_stick_click);
+    if (buttons & left_stick_click)
+        std::printf("ATLASDBG t=%llu b=%x r=%x p=%x rise=%x menu=%d inm=%d was=%d sup=%d en=%d res=%x\n",
+            (unsigned long long)SDL_GetTicks(), buttons, routed, map_previous, rising,
+            (int)menu_open, (int)in_menu, (int)was_open, (int)suppressed,
+            (int)BbMap::Enabled(), result.buttons);
     if (!was_open && toggle_map && !suppressed && BbMap::Enabled() &&
         !result.open && !menu_open) {
         BbMapLocation location{};
