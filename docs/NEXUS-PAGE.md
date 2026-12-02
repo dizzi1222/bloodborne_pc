@@ -38,7 +38,7 @@ No compiling, no PowerShell, no execution-policy prompts, no console window.
    - bbport already current → only the host is downloaded (~60 MB).
    - New bbport out but its host is not built yet → nothing is touched; it tells you which version is supported.
 5. Every change verifies SHA-256, writes a `host-backup-atlas-<timestamp>` folder and keeps your saves, settings, mods and FSR/DLSS/Seamless files.
-6. Install the mod: extract `Hunters-Atlas-0.1.2-bbport-mod.zip` into `bbport-windows\mods\Hunter's Atlas`.
+6. Install the mod: extract `Hunters-Atlas-0.1.3-bbport-mod.zip` into `bbport-windows\mods\Hunter's Atlas`.
 
 **Restore backup** in the app rolls back the last host change.
 
@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File .\apply-host.ps1 -Port "C:\Games\Bloodb
 
 2️⃣ **Install the mod**
 
-Extract `Hunters-Atlas-0.1.2-bbport-mod.zip` into `bbport-windows\mods\Hunter's Atlas`.
+Extract `Hunters-Atlas-0.1.3-bbport-mod.zip` into `bbport-windows\mods\Hunter's Atlas`.
 
 **♻️ Uninstall**
 
@@ -93,7 +93,7 @@ Untick the mod or delete its folder. To undo the host patch, copy back the files
 
 | File | Contents |
 | --- | --- |
-| `Hunters-Atlas-0.1.2-bbport-mod.zip` | The mod: `hunters_atlas.dll`, map data, art, settings, manifest, licence and corresponding source |
+| `Hunters-Atlas-0.1.3-bbport-mod.zip` | The mod: `hunters_atlas.dll`, map data, art, settings, manifest, licence and corresponding source |
 | `Hunters-Atlas-Updater.zip` | `HuntersAtlasUpdater.exe` + `Update-Hunters-Atlas.bat` + PowerShell fallback + README. Updates bbport safely and installs/repairs the matching host. |
 | Host patch for **bbport 1.9.8.6** | Native-mod loader (`bb-probe.exe`), `run.py`, `scripts/native_mods.py`, `scripts/mods.py`, `apply-host.ps1`; updates `bbport-files.json`. Built by CI for bbport 1.9.8.6. |
 | `Hunters-Atlas-0.1.2-bbport-host-1.9.8.4-atlas.3.zip` | Same host patch, for bbport 1.9.8.4. |
@@ -129,7 +129,7 @@ pad_right = l3
 
 Save, then press **F8** in game (or restart Bloodborne). Make sure the Atlas shortcut is set to **Click L3** (Atlas settings with `F1`, or `controller=3` in `mods\Hunter's Atlas\config\settings.ini`).
 
-Now **L3 switches your right-hand weapon** and **D-pad right opens/closes the map**. The swap also applies in menus: D-pad right opens the map, L3 moves right.
+Now **L3 switches your right-hand weapon** and **D-pad right opens/closes the map in gameplay**. In menus D-pad right only navigates and never opens the map. This needs mod **0.1.3** with host **1.9.8.6-atlas.5** or newer; older hosts open the map over the level-up screen.
 
 To undo, swap the two lines back or restore the `input.ini.before-atlas-swap-*.bak` backup.
 
@@ -141,6 +141,6 @@ bbport (Bloodborne for Windows): Supermedo and contributors, https://github.com/
 
 bbport native-mod adaptation: dizziRD (`dizzi1222` on GitHub)
 
-GPL-2.0-or-later. Corresponding source for the mod and the host patch is inside `Hunters-Atlas-0.1.2-bbport-mod.zip` under `source/`. The host patch and the upstream pull request are linked there. No Bloodborne game files, saves or FromSoftware assets beyond the original Atlas map data are included.
+GPL-2.0-or-later. Corresponding source for the mod and the host patch is inside `Hunters-Atlas-0.1.3-bbport-mod.zip` under `source/`. The host patch and the upstream pull request are linked there. No Bloodborne game files, saves or FromSoftware assets beyond the original Atlas map data are included.
 
 Not affiliated with Sony, Bandai Namco or FromSoftware. Bloodborne is a trademark of its owners.
