@@ -61,6 +61,10 @@ BbMapControllerChord controller_chord;
 ImFont* title_font=nullptr;
 std::atomic<bool> open{false};
 int keyboard=0,chord=3,selected=-1,preview_area=-1;
+// input.ini can move the map shortcut onto the D-pad (l3 = pad_right,
+// pad_right = l3). With that layout the game never sees a D-pad right press,
+// so the menu passthrough has to give the bit back.
+int menu_swap=0;
 float cx=0,cz=0,zoom=3.0f,padx=0,pady=0;
 float zoom_ui_scale=0;
 std::atomic<float> pointer_x{0},pointer_y{0};
@@ -83,7 +87,7 @@ void Save() {
     try {
         std::filesystem::create_directories(config.parent_path());
         auto temp=config;temp+=".tmp";
-        {std::ofstream f(temp);if(!std::getenv("BB_ATLAS_ENABLED"))f<<"enabled="<<enabled<<"\n";f<<"keyboard="<<keyboard<<"\ncontroller="<<chord<<"\n";if(!f)throw std::runtime_error("settings write failed");}
+        {std::ofstream f(temp);if(!std::getenv("BB_ATLAS_ENABLED"))f<<"enabled="<<enabled<<"\n";f<<"keyboard="<<keyboard<<"\ncontroller="<<chord<<"\nmenu_swap="<<menu_swap<<"\n";if(!f)throw std::runtime_error("settings write failed");}
         // Atomic replacement on Windows. Only this feature's settings are touched.
 #ifdef _WIN32
         if (!MoveFileExW(temp.c_str(),config.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("settings replacement failed");
@@ -314,6 +318,7 @@ void Init() {
         if(key=="enabled")enabled=value!=0;
         if(key=="keyboard")keyboard=std::clamp(value,0,2);
         if(key=="controller")chord=std::clamp(value,0,3);
+        if(key=="menu_swap")menu_swap=value!=0;
     }
     if(const char* forced=std::getenv("BB_ATLAS_ENABLED"))enabled=std::atoi(forced)!=0;
     try {
@@ -336,6 +341,7 @@ void Init() {
 bool IsOpen(){return open;}
 bool Enabled(){return enabled;}
 int ShortcutMode(){return chord;}
+bool MenuSwap(){return menu_swap!=0;}
 bool UsesControllerGlyphs(){return BbAtlasMenu::UsesControllerGlyphs();}
 void OpenFromMenu(){SetOpen(true);}
 void MappedPad(unsigned rising,unsigned char lx,unsigned char ly,unsigned char rx,unsigned char ry,unsigned held) {

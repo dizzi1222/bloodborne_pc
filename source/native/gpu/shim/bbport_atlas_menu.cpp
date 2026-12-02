@@ -51,9 +51,13 @@ uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) 
     // Stick clicks use the same logical sample stream as the other map buttons.
     // SDL button events are still used for the optional shoulder chord.
     constexpr uint32_t left_stick_click = 0x2u;
+    constexpr uint32_t d_pad_right = 0x20u;
+    // The quick menu, the level-up screen and every other game menu own the pad.
+    // The L3 shortcut must not open the map over one of them.
+    const bool menu_open = in_menu || runtime_map_menu_open();
     const bool toggle_map = BbMap::ShortcutMode() == 3 && (rising & left_stick_click);
     if (!was_open && toggle_map && !suppressed && BbMap::Enabled() &&
-        !result.open && (in_menu || !runtime_map_menu_open())) {
+        !result.open && !menu_open) {
         BbMapLocation location{};
         if (runtime_map_location(&location)) {
             runtime_audio_menu_event(1);
@@ -68,6 +72,11 @@ uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) 
         else BbMap::MappedPad(rising,lx,ly,rx,ry,buttons);
         result.buttons=0;
     }
+    // Swapped layout (input.ini: l3 = pad_right, pad_right = l3): a D-pad right
+    // press arrives as an L3 click. Inside a menu the map stays closed, so hand
+    // the click back to the game as the D-pad right it was meant to be.
+    if (!was_open && menu_open && BbMap::ShortcutMode() == 3 && BbMap::MenuSwap())
+        result.buttons = (result.buttons & ~left_stick_click) | d_pad_right;
     map_previous=buttons;
     (void)rx;(void)ry;
     Refresh();return result.buttons;

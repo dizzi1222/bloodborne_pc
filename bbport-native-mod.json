@@ -41,5 +41,5 @@
     "BB_MAP_ITEM_CATEGORIES": "healing,insight,equipment,echoes",
     "BB_ATLAS_FEATURES": "{\"atlas_fog_enabled\":false,\"atlas_item_echoes\":true,\"atlas_item_equipment\":true,\"atlas_item_healing\":true,\"atlas_item_insight\":true,\"atlas_items_enabled\":true,\"atlas_npc_mode\":\"new_dialogue\",\"atlas_travel_enabled\":true}"
   },
-  "version": "0.1.2"
+  "version": "0.1.3"
 }

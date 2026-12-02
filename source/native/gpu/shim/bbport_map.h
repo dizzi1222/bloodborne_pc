@@ -8,6 +8,7 @@ bool IsOpen();
 bool CapturesInput();
 bool Enabled();
 int ShortcutMode();
+bool MenuSwap();
 bool UsesControllerGlyphs();
 void OpenFromMenu();
 void MappedPad(unsigned rising,unsigned char lx,unsigned char ly,unsigned char rx=128,unsigned char ry=128,unsigned held=0);
