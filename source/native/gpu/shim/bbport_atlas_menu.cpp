@@ -74,8 +74,10 @@ uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) 
     }
     // Swapped layout (input.ini: l3 = pad_right, pad_right = l3): a D-pad right
     // press arrives as an L3 click. Inside a menu the map stays closed, so hand
-    // the click back to the game as the D-pad right it was meant to be.
-    if (!was_open && menu_open && BbMap::ShortcutMode() == 3 && BbMap::MenuSwap())
+    // the click back to the game as the D-pad right it was meant to be. Only the
+    // pressed sample is rewritten; a held click keeps the direction held.
+    if (!was_open && menu_open && BbMap::ShortcutMode() == 3 && BbMap::MenuSwap() &&
+        (result.buttons & left_stick_click))
         result.buttons = (result.buttons & ~left_stick_click) | d_pad_right;
     map_previous=buttons;
     (void)rx;(void)ry;
