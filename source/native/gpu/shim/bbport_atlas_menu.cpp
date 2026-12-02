@@ -41,20 +41,26 @@ void Suppress(bool value){suppressed=value;if(value){visible=false;state.Reset()
 void Reset(){state.Reset();focused=false;visible=false;hovered=false;mouse_held=false;map_previous=0;}
 void Tick(){Refresh();if(BbMap::IsOpen()&&!runtime_map_menu_open()&&state.focused){BbMap::Close();Reset();}}
 uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) {
+    constexpr uint32_t left_stick_click = 0x2u;
+    constexpr uint32_t d_pad_right = 0x20u;
     const bool in_menu=Query();
     const bool was_open=BbMap::IsOpen();
-    const uint32_t rising=buttons&~map_previous;
-    auto result=state.Route(in_menu,menu.selected,was_open,buttons,runtime_map_confirm_button(),SDL_GetTicks());
+    // A swapped layout sends D-pad right as an L3 click. While a menu is open the
+    // map must stay closed, so the click is handed to the Atlas tile router and to
+    // the game as the D-pad right it was meant to be. Everything downstream sees
+    // the corrected sample, which is what lets the Map tile be selected again.
+    const bool menu_open = in_menu || runtime_map_menu_open();
+    const bool swap_menu_click = !was_open && menu_open &&
+        BbMap::ShortcutMode() == 3 && BbMap::MenuSwap();
+    const uint32_t routed = (swap_menu_click && (buttons & left_stick_click))
+        ? ((buttons & ~left_stick_click) | d_pad_right) : buttons;
+    const uint32_t rising=routed&~map_previous;
+    auto result=state.Route(in_menu,menu.selected,was_open,routed,runtime_map_confirm_button(),SDL_GetTicks());
     if(result.move)runtime_audio_menu_event(0);
     if(result.open){runtime_audio_menu_event(1);BbMap::OpenFromMenu();}
     if(!was_open&&in_menu&&BbMap::ShortcutMode()==1&&(rising&0x4u)){runtime_audio_menu_event(1);BbMap::OpenFromMenu();state.blocked|=buttons;result.buttons=0;}
     // Stick clicks use the same logical sample stream as the other map buttons.
     // SDL button events are still used for the optional shoulder chord.
-    constexpr uint32_t left_stick_click = 0x2u;
-    constexpr uint32_t d_pad_right = 0x20u;
-    // The quick menu, the level-up screen and every other game menu own the pad.
-    // The L3 shortcut must not open the map over one of them.
-    const bool menu_open = in_menu || runtime_map_menu_open();
     const bool toggle_map = BbMap::ShortcutMode() == 3 && (rising & left_stick_click);
     if (!was_open && toggle_map && !suppressed && BbMap::Enabled() &&
         !result.open && !menu_open) {
@@ -72,14 +78,9 @@ uint32_t RoutePad(uint32_t buttons,uint8_t lx,uint8_t ly,uint8_t rx,uint8_t ry) 
         else BbMap::MappedPad(rising,lx,ly,rx,ry,buttons);
         result.buttons=0;
     }
-    // Swapped layout (input.ini: l3 = pad_right, pad_right = l3): a D-pad right
-    // press arrives as an L3 click. Inside a menu the map stays closed, so hand
-    // the click back to the game as the D-pad right it was meant to be. Only the
-    // pressed sample is rewritten; a held click keeps the direction held.
-    if (!was_open && menu_open && BbMap::ShortcutMode() == 3 && BbMap::MenuSwap() &&
-        (result.buttons & left_stick_click))
-        result.buttons = (result.buttons & ~left_stick_click) | d_pad_right;
-    map_previous=buttons;
+    // Swapped layout: the click was already rewritten into D-pad right before the
+    // router ran, so nothing else has to be patched on the way out.
+    map_previous=routed;
     (void)rx;(void)ry;
     Refresh();return result.buttons;
 }
