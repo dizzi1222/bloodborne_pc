@@ -129,7 +129,7 @@ pad_right = l3
 
 Save, then press **F8** in game (or restart Bloodborne). Make sure the Atlas shortcut is set to **Click L3** (Atlas settings with `F1`, or `controller=3` in `mods\Hunter's Atlas\config\settings.ini`).
 
-Now **L3 switches your right-hand weapon** and **D-pad right opens/closes the map in gameplay**. In menus D-pad right only navigates and never opens the map. This needs mod **0.1.3** with host **1.9.8.6-atlas.5** or newer; older hosts open the map over the level-up screen.
+Now **L3 switches your right-hand weapon** and **D-pad right opens/closes the map in gameplay**. In menus D-pad right only navigates and never opens the map. This needs mod **0.1.3** with host **1.9.8.6-atlas.9** or newer; older hosts open the map over the level-up screen.
 
 To undo, swap the two lines back or restore the `input.ini.before-atlas-swap-*.bak` backup.
 
