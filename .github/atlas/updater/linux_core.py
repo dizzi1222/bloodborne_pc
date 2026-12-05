@@ -449,6 +449,10 @@ class Updater:
         if needs_data:
             data = self.data_asset()
             archive = work / DATA_ASSET
+            self.log(tr(f"Mapas y arte de Hunter's Atlas: vienen en el paquete {DATA_TAG.split('-v')[-1]} de GitHub, "
+                        f"idénticos en {best.mod_version}; los módulos y el manifiesto {best.mod_version} van encima.",
+                        f"Hunter's Atlas maps and art: from the {DATA_TAG.split('-v')[-1]} package on GitHub, "
+                        f"identical in {best.mod_version}; the {best.mod_version} modules and manifest go on top."), "muted")
             self._download(data, archive, 0.7, 0.2)
             self.progress(0.9, tr("Extrayendo mapas y arte…", "Extracting maps and art…"))
             _extract(archive, staged)
