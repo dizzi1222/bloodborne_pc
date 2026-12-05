@@ -19,6 +19,10 @@ on:
       upstream_tag:
         description: 'SuperMedo Linux release to build on (empty: the latest with a Linux AppImage)'
         default: ''
+      updater_only:
+        description: 'Only rebuild the Linux updater and replace it in the latest edition release'
+        type: boolean
+        default: false
       force:
         description: 'Build and publish even if that release and the Atlas commits are already published'
         type: boolean
@@ -71,6 +75,7 @@ jobs:
           sparse-checkout: bbport-native-mod.json
           sparse-checkout-cone-mode: false
       - id: target
+        if: ${{ !inputs.updater_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -224,7 +229,7 @@ jobs:
   updater:
     name: HuntersAtlasUpdater (Linux)
     needs: resolve
-    if: ${{ needs.resolve.outputs.build == 'true' || github.event_name == 'push' }}
+    if: ${{ needs.resolve.outputs.build == 'true' || github.event_name == 'push' || inputs.updater_only }}
     # Ubuntu 22.04 (glibc 2.35): the one-file program runs on older distributions too.
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -296,3 +301,28 @@ jobs:
           EOF
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest=false --target "$GITHUB_SHA" \
             --title "Hunter's Atlas $version for Linux ($BASE)" --notes-file ../notes.md *
+
+  updater-release:
+    name: Replace the updater in the latest edition
+    if: ${{ inputs.updater_only }}
+    needs: updater
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hunters-atlas-linux-updater
+          path: new
+      - name: Upload over the latest hunters-atlas-linux-v* release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
+            --jq '[.[] | select(.isDraft | not) | .tagName | select(startswith("hunters-atlas-linux-v"))] | first')
+          echo "Release: $tag"
+          mkdir -p old && gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -D old
+          sum=$(cd new && sha256sum HuntersAtlasUpdater-linux-x86_64.tar.gz)
+          { grep -v ' HuntersAtlasUpdater-linux-x86_64.tar.gz$' old/SHA256SUMS.txt; echo "$sum"; } > new/SHA256SUMS.txt
+          cat new/SHA256SUMS.txt
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" --clobber new/HuntersAtlasUpdater-linux-x86_64.tar.gz new/SHA256SUMS.txt
+
