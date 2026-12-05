@@ -16,12 +16,16 @@ on:
       mod_ref:
         description: 'Branch of the Hunter''s Atlas mod sources'
         default: 'atlas-mod-linux'
+      updater_ref:
+        description: 'Branch of the updater sources (.github/atlas/updater)'
+        default: 'atlas-ci-linux-updater'
       release_tag:
-        description: 'Publish a pre-release with this tag (empty: build only)'
+        description: 'Publish a pre-release with this tag, hunters-atlas-linux-v<mod>-<n> (empty: build only)'
         default: ''
 
 permissions:
   contents: write
+  actions: read  # the 0.1.3 hunters_atlas.dll artifact
 
 concurrency:
   group: atlas-linux-${{ github.ref }}
@@ -31,7 +35,10 @@ env:
   # nixos-unstable, 2026-12-01: shell.nix and packaging/default.nix take <nixpkgs> unpinned.
   NIXPKGS_REV: c555305170f8bdcc9d420912c04cdf3d6d61d08c
   MOD_REF: ${{ inputs.mod_ref || 'atlas-mod-linux' }}
+  UPDATER_REF: ${{ inputs.updater_ref || 'atlas-ci-linux-updater' }}
   APPIMAGE_NAME: Bloodborne-HuntersAtlas-Linux-x86_64.AppImage
+  # atlas-mod.yml run that built the published Hunter's Atlas 0.1.3 hunters_atlas.dll (4a06704).
+  DLL_RUN: '46952559547'
 
 jobs:
   build:
@@ -106,11 +113,24 @@ jobs:
           mkdir -p dist
           mv dist/Bloodborne-bbport-x86_64.AppImage "dist/$APPIMAGE_NAME"
 
-      - name: Mod package (Linux module and manifest)
+      - name: Windows module of the same release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "pkg/Hunter's Atlas/native"
-          cp out/hunters_atlas.so "pkg/Hunter's Atlas/native/hunters_atlas.so"
+          # hunters_atlas.dll exactly as published in 0.1.3 (its manifest's integrity hash), from
+          # the atlas-mod.yml run of the commit that release was built from.
+          gh run download "$DLL_RUN" -R "$GITHUB_REPOSITORY" -n hunters_atlas-dll -D out/dll
+          expected=$(python3 -c "import json;print(json.load(open('mod/bbport-native-mod.json',encoding='utf-8-sig'))['integrity']['native/hunters_atlas.dll'])")
+          echo "$expected  out/dll/hunters_atlas.dll" | sha256sum -c -
+
+      - name: Mod package (both modules and the manifest)
+        run: |
+          set -euo pipefail
+          folder="pkg/Hunter's Atlas"
+          mkdir -p "$folder/native" "$folder/config"
+          cp out/hunters_atlas.so out/dll/hunters_atlas.dll "$folder/native/"
+          cp mod/config/settings.ini "$folder/config/"
           python3 - <<'PY'
           import hashlib, json
           from pathlib import Path
@@ -118,13 +138,13 @@ jobs:
           manifest = json.loads(Path('mod/bbport-native-mod.json').read_text(encoding='utf-8-sig'))
           manifest['module_linux'] = 'native/hunters_atlas.so'
           so = folder / 'native/hunters_atlas.so'
-          manifest.setdefault('integrity', {})['native/hunters_atlas.so'] = hashlib.sha256(so.read_bytes()).hexdigest()
+          manifest['integrity']['native/hunters_atlas.so'] = hashlib.sha256(so.read_bytes()).hexdigest()
           (folder / 'bbport-native-mod.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
           print(json.dumps(manifest['integrity'], indent=2))
           PY
           version=$(python3 -c "import json;print(json.load(open('mod/bbport-native-mod.json',encoding='utf-8-sig'))['version'])")
           echo "MOD_VERSION=$version" >> "$GITHUB_ENV"
-          (cd pkg && zip -qr "../dist/Hunters-Atlas-$version-linux-module.zip" "Hunter's Atlas")
+          (cd pkg && zip -qr "../dist/Hunters-Atlas-$version-native-modules.zip" "Hunter's Atlas")
           cp out/hunters_atlas.so dist/
           (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
@@ -133,7 +153,7 @@ jobs:
           name: hunters-atlas-linux-module
           path: |
             dist/hunters_atlas.so
-            dist/Hunters-Atlas-*-linux-module.zip
+            dist/Hunters-Atlas-*-native-modules.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -144,22 +164,69 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Pre-release
-        if: ${{ inputs.release_tag != '' }}
+  updater:
+    name: HuntersAtlasUpdater (Linux)
+    # Ubuntu 22.04 (glibc 2.35): the one-file program runs on older distributions too.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.UPDATER_REF }}
+          sparse-checkout: .github/atlas/updater
+      - name: PyInstaller with Tk
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk python3-venv
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q pyinstaller
+          cd .github/atlas/updater
+          /tmp/venv/bin/python -m PyInstaller --noconfirm --clean --onefile --windowed --log-level WARN \
+            --name HuntersAtlasUpdater --distpath "$GITHUB_WORKSPACE/dist" --workpath /tmp/pyi --specpath /tmp/pyi \
+            --paths . --hidden-import core --hidden-import linux_core --hidden-import gui --hidden-import i18n \
+            --collect-submodules tkinter main.py
+          "$GITHUB_WORKSPACE/dist/HuntersAtlasUpdater" --check --port /tmp/atlas-check || test $? -eq 10
+          cd "$GITHUB_WORKSPACE/dist" && tar -czf HuntersAtlasUpdater-linux-x86_64.tar.gz HuntersAtlasUpdater
+          sha256sum HuntersAtlasUpdater-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hunters-atlas-linux-updater
+          path: dist/HuntersAtlasUpdater-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Pre-release
+    if: ${{ inputs.release_tag != '' }}
+    needs: [build, updater]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
         run: |
-          cat > notes.md <<EOF
-          **Pre-release for testing.** Hunter's Atlas $MOD_VERSION on Linux, native (no Proton).
+          set -euo pipefail
+          cd dist
+          zip=$(ls Hunters-Atlas-*-native-modules.zip)
+          version=${zip#Hunters-Atlas-}; version=${version%-native-modules.zip}
+          rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+          cat > ../notes.md <<EOF
+          **Pre-release for testing.** Hunter's Atlas $version on Linux, native (no Proton).
 
-          - \`$APPIMAGE_NAME\`: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with the bbport
-            native-mod host. Its data folder is \`~/.local/share/bbport-atlas\`, apart from the official
-            build's \`~/.local/share/bbport\`. Seamless co-op is not included in this build.
-          - \`Hunters-Atlas-$MOD_VERSION-linux-module.zip\`: \`native/hunters_atlas.so\` and the manifest with
-            \`module_linux\`; extract over an installed Hunter's Atlas $MOD_VERSION folder.
-          - Built from \`${GITHUB_SHA}\` (mod: \`$MOD_REF\`), nixpkgs \`$NIXPKGS_REV\`.
+          **Easiest:** download \`HuntersAtlasUpdater-linux-x86_64.tar.gz\`, extract it and open \`HuntersAtlasUpdater\`.
+          It installs everything below into \`~/.local/share/bbport-atlas\` (apart from the official build's
+          \`~/.local/share/bbport\`), copies your saves from the official build the first time, enables the mod
+          and adds "Bloodborne · Hunter's Atlas" to the applications menu.
+
+          - \`$APPIMAGE_NAME\`: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with the bbport native-mod
+            host. Data folder: \`~/.local/share/bbport-atlas\`. Seamless co-op is not included in this build.
+          - \`Hunters-Atlas-$version-native-modules.zip\`: \`hunters_atlas.so\` (Linux), the published $version
+            \`hunters_atlas.dll\` (Windows) and the manifest with both. Extract it over the Hunter's Atlas mod
+            folder (maps and art: the 0.1.2 mod package, unchanged).
+          - Built from \`${GITHUB_SHA}\` (mod: \`$MOD_REF\`, updater: \`$UPDATER_REF\`), nixpkgs \`$NIXPKGS_REV\`.
           EOF
-          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
-            --title "Hunter's Atlas $MOD_VERSION for Linux (test)" --notes-file notes.md \
-            "dist/$APPIMAGE_NAME" dist/hunters_atlas.so "dist/Hunters-Atlas-$MOD_VERSION-linux-module.zip" dist/SHA256SUMS.txt
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "Hunter's Atlas $version for Linux (test)" --notes-file ../notes.md *
