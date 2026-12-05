@@ -80,8 +80,6 @@ WORDS = {
     'cheat_no_death': 'unsterblich unverwundbar nie sterben god mode godmode immortal invincible',
     'button:shortcut': 'desktop verknupfung verknuepfung shortcut icon symbol',
     'button:steam': 'steam bibliothek library non-steam deck',
-    'button:seamless_shortcut': 'seamless coop co-op desktop verknupfung verknuepfung shortcut icon symbol',
-    'button:seamless_steam': 'seamless coop co-op steam bibliothek library non-steam deck',
     'button:port_folder': 'ordner port folder installation explorer',
     'button:updates': 'update updates aktualisieren neue neueste version launcher latest newest',
     'button:report': 'bericht report support zip discord fehler bug bugs melden',

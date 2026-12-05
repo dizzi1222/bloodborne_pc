@@ -21,7 +21,7 @@ bool write_code(void* dst, const void* src, std::size_t size);
 // The glyph catalog: BB_LOCAL_CHALICE_CATALOG if set, else LocalChalice/catalog.bin next to the
 // module this code is in (the mod's DLL, or the port's program when built into it).
 std::FILE* open_catalog();
-// True for the first LocalChalice loader of this process to ask (pdh.dll, winmm.dll, a bbhost
+// True for the first LocalChalice loader of this process to ask (pdh.dll, winmm.dll, another emulator's
 // plugin, the Linux preload library...): only that one installs the mod.
 bool claim_process();
 } // namespace lc_platform

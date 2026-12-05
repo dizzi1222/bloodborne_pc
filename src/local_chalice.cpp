@@ -60,7 +60,7 @@ constexpr U kContinuation = 0x1b70da0;     // glyph flow, after the confirmation
 // does), which the page step (0x1c1d420) reads to finish the page.
 //
 // Checks. A function the mod only calls is recognised by 16 bytes of its body at +0x18, not by
-// its entry: a fork may hook or replace a function's first bytes and keep it working (bbhost
+// its entry: a fork may hook or replace a function's first bytes and keep it working (another emulator
 // hooks the message lookup and replaces the event flag readers with its own code), and calling
 // it then still does what the game's own code does. A function the mod hooks, and every byte it
 // patches, is checked exactly: its first bytes are copied into the trampoline.
@@ -154,7 +154,7 @@ static std::atomic<bool> idle_seen{false};
 
 template<typename T> bool peek(U p, T& value) { return lc_platform::read(&value, p, sizeof value); }
 U image() { return reinterpret_cast<U>(base); }
-// The host's log and code writer when it provides them (a bbhost plugin: lc_set_host), else
+// The host's log and code writer when it provides them (another emulator's plugin: lc_set_host), else
 // stdout (the port's log) and lc_platform::write_code.
 using Logger = void (*)(const char*);
 using CodeWriter = bool (*)(void* dst,const void* src,size_t n);
@@ -820,7 +820,7 @@ extern "C" int lc_commit() {
     staged=nullptr;
     return ok;
 }
-// For a host with its own log and code writer (lc_bbhost.cpp); call before lc_install.
+// For a host with its own log and code writer (its plugin); call before lc_install.
 extern "C" void lc_set_host(void (*log)(const char*),bool (*write)(void*,const void*,size_t)) {
     host_log=log; host_write=write;
 }

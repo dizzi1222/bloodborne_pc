@@ -74,6 +74,9 @@ if ! start_step before-view --game "$game" --out "$out" --config "$BB_CONFIG" --
 fi
 mod_args=(--out "$out" --mods-dir "${BB_MODS_DIR:-$data/mods}" --config "${BB_MODS_CONFIG:-$data/mods.json}"
     --enabled "${BB_MODS_ENABLED:-1}")
+# Seamless co-op (bbport_yharnam.environment): the game's -mods folder (the co-op event files) over the player's
+# mods, as run.py does on Windows; the normal game never sets it.
+if [[ ${BB_MODS_GAME_LAST:-} == 1 ]]; then mod_args+=(--game-mods-last); fi
 if ! view=$("$PYTHON" scripts/mods.py "$game" "${mod_args[@]}" "${layer_args[@]}"); then
     echo 'Mods: the game view could not be made; starting without Quit to Desktop, PC Settings and Rebirth' >&2
     without_port_layers

@@ -22,12 +22,19 @@ debug features and third-party patches stay off in online play (`patches.py` lea
 first: online without them, or offline with them for this start. The launcher writes `user/host_overrides.json` for each
 start, as `run.py` does on Windows; `user/host_overrides.custom.json` is used as it is, unless it is BBSC's.
 
-**SuperMedo Seamless co-op is Windows only.** BBSC is a Windows program: `bbsc-launch.exe` starts the
-Windows `bb-probe.exe` and injects `bbsc.dll` with `CreateRemoteThread`, and the DLL is built on `windows.h`,
-WinHTTP and Winsock (CLSAMG22/BBSC, `emulator/mod`). It cannot start the Linux game, so the Online page shows
-the choice as unavailable and has no Seamless difficulty or options. A user folder brought from Windows keeps
-Seamless co-op's saves in `user/seamless-coop`; the launcher warns when that folder is chosen as the saves
-folder (BBSC's goods there show as `?GoodsName?` without BBSC).
+**SuperMedo Seamless co-op** (BBSC: Yharnam Together 1.0.0's co-op, by CLSAMG22) has its own launcher page,
+as on Windows: its own Play, the SuperMedo account of the Online page, the Russia route and the host rules.
+Its engine is this port's engine built with BBSC's co-op and network code in its own tree (the Windows
+`bb-probe-seamless.exe`'s source); the package carries it in `bin/seamless` with its own `libbbgpu.so`, and
+BBSC's event tool and party HUD script in `seamless/` (`appimage.sh` with `BB_SEAMLESS_OUT=<its out folder>`
+and `out/seamless` from `scripts/fetch_yharnam.py`). Its Play (`launcher/bbport_yharnam.py`, as the Windows
+launcher's) makes a view of the game folder from links, the co-op event files from the player's own game and
+the party HUD over the player's mods in `~/.local/share/bbport/seamless`, then starts `run.sh` with the seamless
+engine (`BB_PROBE`), server and characters (`seamless/user`, apart from the normal saves); its log is
+`seamless/user/log/console.txt`. `--play --seamless` starts it without the window (Steam, Steam Deck game
+mode). The Online page and the normal game are not changed by it. A user folder brought from Windows keeps the
+old BBSC's Seamless co-op saves in `user/seamless-coop`; the launcher warns when that folder is chosen as the
+saves folder (BBSC's goods there show as `?GoodsName?` without BBSC).
 
 ## Start steps from Windows
 

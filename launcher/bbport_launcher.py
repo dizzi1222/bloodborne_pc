@@ -13,10 +13,12 @@ Russian and English (bbport_i18n: the Russian text is the key).
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 from pathlib import Path
 import bbport_linux_online as online
+import bbport_yharnam as yharnam
 from bbport_assets import fsr411_problem
 from bbport_i18n import language, set_language, tr
 
@@ -29,13 +31,21 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 PORT_DIR = Path(__file__).resolve().parent.parent  # native_probe (or the package's copy)
 sys.path.insert(0, str(PORT_DIR / 'scripts'))
 from mods import discover as discover_mods  # noqa: E402
-from patches import external_patches  # noqa: E402
+from patches import external_patches, game_app_version  # noqa: E402
 # Packaged (AppImage): generated files, saves and bbport.ini live in BB_DATA_DIR.
 PACKAGED = bool(os.environ.get("BB_PREBUILT"))
 DATA_DIR = Path(os.environ.get("BB_DATA_DIR", PORT_DIR))
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "bbport-launcher"
 CONFIG_FILE = CONFIG_DIR / "settings.json"
 MAX_LOG_LINES = 5000
+# SuperMedo Seamless co-op (bbport_yharnam: BBSC: Yharnam Together's co-op in this port's own seamless engine, on
+# SuperMedo's seamless server). BBSC's program (its event tool and party HUD script) and the seamless engine come
+# with the package (packaging/default.nix: share/bbport/seamless, bin/seamless); in a source tree out/seamless
+# (scripts/fetch_yharnam.py) and out/seamless-engine. The player's files (its own characters, the game view, the
+# co-op event files) are in the data directory's seamless folder: the AppImage is read-only.
+yharnam.PROGRAM_DIR = PORT_DIR / ("seamless" if PACKAGED else "out/seamless")
+yharnam.ENGINE_PATH = os.environ.get("BB_SEAMLESS_PROBE") or str(
+    PORT_DIR / ("bin/seamless/bb-probe" if PACKAGED else "out/seamless-engine/bb-probe"))
 
 # Choices: (label, value). The first entry is the default. Labels are translated when shown.
 UI_LANGUAGES = [("Как в системе", ""), ("Русский", "ru"), ("English", "en")]
@@ -103,7 +113,15 @@ DEFAULTS = {
     "vk_validation": False,
     "extra_env": "",
     **online.DEFAULTS,
+    # The Seamless co-op page: the host rules (BBSC's defaults) and the Russia route (the relay to its server).
+    **yharnam.DEFAULTS,
+    "online_relay": False,
 }
+# The Seamless co-op page's choices (bbport_yharnam.ENEMIES, BOSS_TEMPOS).
+SEAMLESS_ENEMIES = [("Обычные", "off"), ("Авто: сильнее с каждым охотником на той же карте", "auto"),
+                    ("Немного сложнее", "bit"), ("Сложнее", "on"), ("Намного сложнее", "much"), ("Свои", "custom")]
+SEAMLESS_TEMPOS = [("Как в игре", ""), ("Агрессивный: вдвое меньше пауз, поворот ×1.3", "aggressive"),
+                   ("Беспощадный: вчетверо меньше пауз, поворот ×1.6", "relentless")]
 
 # bbport.ini keys the launcher edits; the rest of the file is kept.
 INI_DEFAULTS = {
@@ -233,6 +251,44 @@ def game_environment(s, log=print):
     return env
 
 
+def seamless_problem(s):
+    """What stops a Seamless co-op start before any work: (text, page to show), or None."""
+    if not yharnam.available(DATA_DIR):
+        return tr("В этой сборке нет бесшовного кооператива (движок и программа BBSC не найдены)"), "seamless"
+    if not online.account(s):
+        return tr("Вход не выполнен: войдите или создайте бесплатный аккаунт на странице «Онлайн»"), "online"
+    if not (Path(s["game_dir"]).expanduser() / "eboot.bin").is_file():
+        return tr("Выберите папку игры с eboot.bin"), "settings"
+    return None
+
+
+def prepare_seamless(s, say=print):
+    """Seamless co-op's start (its page's Play and --play --seamless), as the Windows launcher's play_seamless: the
+    game view (links to the player's game), the co-op event files made from it, the server's addresses and the mods
+    view with the party HUD (bbport_yharnam, in a helper thread from the page). Returns the environment for run.sh:
+    this launcher's own game start with every setting (game_environment), without the normal online game, and the
+    seamless engine, server, event files and characters over it. Raises RuntimeError, OSError or ValueError with
+    what stopped it."""
+    game_dir = str(Path(s["game_dir"]).expanduser())
+    yharnam.learn_from_log(DATA_DIR)  # the last run's first-use server key, before its log is rotated
+    if yharnam.needs_prepare(DATA_DIR, game_dir):
+        root, note = yharnam.prepare(DATA_DIR, game_dir, game_app_version, say=say)
+    else:
+        root, note = yharnam.view_root(DATA_DIR), ""
+        yharnam.copy_events(DATA_DIR, root)
+    ip = yharnam.server_ip(s)  # the relay's with the Russia route on
+    yharnam.write_host_overrides(DATA_DIR, ip, yharnam.ports(s)[2])
+    view, config, hud_note = yharnam.mods_view(
+        DATA_DIR, Path(root) / yharnam.TITLE, str(Path(s.get("mods_dir") or DATA_DIR / "mods").expanduser()),
+        DATA_DIR / "mods.json", s.get("mods_enabled", True))
+    yharnam.rotate_logs(DATA_DIR)
+    for line in (note, hud_note):
+        if line:
+            say(line)
+    return yharnam.environment(DATA_DIR, root, s, ip, yharnam.link_key(DATA_DIR),
+                               game_environment({**s, "online": False}, log=say), (view, config))
+
+
 def flat_button(icon, tooltip, handler):
     button = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=tooltip)
     button.add_css_class("flat")
@@ -309,6 +365,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.stream = None
         self.run_log = None  # <saves folder>/last_run.log: the game's output, as the Windows launcher keeps it
         self.party = None  # SuperMedo Server's answer about this account's party (party_act)
+        self.seamless_preparing = False  # Seamless co-op's helper thread makes the game view and event files
         self.build()
         self.connect("close-request", self.on_close)
         # While the Online page is shown: friends who join or leave the party show up by themselves.
@@ -337,6 +394,9 @@ class LauncherWindow(Adw.ApplicationWindow):
                                         "preferences-system-symbolic")
         self.stack.add_titled_with_icon(self.build_online_page(), "online", tr("Онлайн"),
                                         "network-workgroup-symbolic")
+        # Seamless co-op: a page of its own, apart from the normal online game (the Online page and Play).
+        self.stack.add_titled_with_icon(self.build_seamless_page(), "seamless", tr("Бесшовный кооператив"),
+                                        "system-users-symbolic")
         self.stack.add_titled_with_icon(self.build_log_page(), "log", tr("Журнал"),
                                         "utilities-terminal-symbolic")
         self.log_view.get_buffer().set_text(log_text)
@@ -345,6 +405,10 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.update_user_status()
         self.update_upscaler_status()
         self.update_account()
+        # The account is signed in or out on the Online page: the Seamless co-op page says it when shown.
+        self.stack.connect("notify::visible-child-name", lambda stack, _param: stack.get_visible_child_name()
+                           == "seamless" and self.update_seamless_account())
+        self.update_seamless_account()
         self.show_party(self.party)
         if online.account(self.settings) and self.settings.get("party_key"):
             self.party_act("status", quiet=True)
@@ -714,15 +778,25 @@ class LauncherWindow(Adw.ApplicationWindow):
             description=tr("Призыв, послания и пятна крови других охотников. Применяется при запуске."))
         self.online_row = Adw.SwitchRow(title=tr("Играть онлайн"), active=self.settings["online"])
         play.add(self.online_row)
-        # The two servers of the Windows launcher's Online page: Seamless co-op needs BBSC (Windows only).
+        # The two servers of the Windows launcher's Online page: Seamless co-op has its own page (its own Play and
+        # characters), which this row opens; this page and its switch stay the normal game's.
         server = Adw.ActionRow(title="SuperMedo Server",
                                subtitle=tr("Серверы supermedo.com с бесплатным аккаунтом (ниже)"))
         server.add_prefix(Gtk.Image(icon_name="object-select-symbolic"))
         play.add(server)
-        seamless = Adw.ActionRow(title=tr("SuperMedo Seamless co-op (бета)"), subtitle=tr(
-            "Только в Windows: BBSC — программа для Windows, Linux-версию игры она не запускает"))
-        seamless.add_prefix(Gtk.Image(icon_name="action-unavailable-symbolic"))
-        seamless.set_sensitive(False)
+        if yharnam.available(DATA_DIR):
+            seamless = Adw.ActionRow(title=tr("SuperMedo Seamless co-op (бета)"), subtitle=tr(
+                "На своей странице «Бесшовный кооператив»: свой запуск, правила хоста и отдельные персонажи. Эта "
+                "страница — для обычной игры."))
+            seamless.add_prefix(Gtk.Image(icon_name="system-users-symbolic"))
+            open_page = text_button(tr("Открыть"), lambda _b: self.stack.set_visible_child_name("seamless"))
+            seamless.add_suffix(open_page)
+            seamless.set_activatable_widget(open_page)
+        else:
+            seamless = Adw.ActionRow(title=tr("SuperMedo Seamless co-op (бета)"), subtitle=tr(
+                "В этой сборке нет бесшовного кооператива (движок и программа BBSC не найдены)"))
+            seamless.add_prefix(Gtk.Image(icon_name="action-unavailable-symbolic"))
+            seamless.set_sensitive(False)
         play.add(seamless)
         self.upnp_row = Adw.SwitchRow(title="UPnP", subtitle=tr("Роутер сам открывает порт игры другим охотникам"),
                                       active=self.settings["online_upnp"])
@@ -1065,6 +1139,223 @@ class LauncherWindow(Adw.ApplicationWindow):
             self.store()
         self.choose_folder(tr("Папка патчей"), patches_dir(self.settings), chosen)
 
+    # --- seamless co-op page ------------------------------------------------------------
+    # As the Windows launcher's Seamless co-op page (build_seamless, play_seamless): its own Play, apart from the
+    # normal game; the Online page, the window's Play and the normal game's saves and log are not touched by it.
+
+    def build_seamless_page(self):
+        page = Adw.PreferencesPage()
+        s = self.settings
+        play = Adw.PreferencesGroup(title=tr("Бесшовный кооператив (бета)"), description=tr(
+            "BBSC: Yharnam Together на бесшовном сервере SuperMedo: до 5 охотников остаются вместе сквозь смерти, "
+            "фонари и локации."))
+        self.seamless_row = Adw.ActionRow(title=tr("Играть в бесшовный кооператив"))
+        self.seamless_button = text_button(tr("Играть"), self.on_play_seamless)
+        self.seamless_button.add_css_class("suggested-action")
+        self.seamless_row.add_suffix(self.seamless_button)
+        play.add(self.seamless_row)
+        self.seamless_said(None)
+        page.add(play)
+
+        account = Adw.PreferencesGroup(title=tr("Аккаунт SuperMedo"), description=tr(
+            "Бесшовный кооператив входит с вашим аккаунтом SuperMedo — тем же, что на странице «Онлайн»."))
+        self.seamless_account_row = Adw.ActionRow(title=tr("Аккаунт"))
+        self.seamless_sign_in = text_button(tr("Войти на странице «Онлайн»"),
+                                            lambda _b: self.stack.set_visible_child_name("online"))
+        self.seamless_account_row.add_suffix(self.seamless_sign_in)
+        account.add(self.seamless_account_row)
+        relay = Adw.SwitchRow(title=tr("Маршрут для России (через ретранслятор в Казахстане)"), subtitle=tr(
+            "Только если ваша сеть в России не может подключиться к серверу SuperMedo: соединение идёт через "
+            "ретранслятор к тому же серверу и игрокам. В остальных случаях не включайте."),
+            active=bool(s["online_relay"]))
+        self.keep_seamless(relay, "online_relay")
+        account.add(relay)
+        account.add(Adw.ActionRow(title=tr("Отряд — это команда"), subtitle=tr(
+            "В бесшовном кооперативе ваш отряд со страницы «Онлайн» — это ваша команда: запустите бесшовный "
+            "кооператив, и охотники отряда найдут друг друга в игре. Все играют в бесшовный кооператив с этой "
+            "страницы (или из лаунчера для Windows).")))
+        page.add(account)
+
+        rules = Adw.PreferencesGroup(title=tr("Правила хоста"), description=tr(
+            "Для всей команды действуют правила лидера команды. Изменения действуют со следующего запуска."))
+        enemies = combo_row(tr("Враги"), tr(
+            "Сложнее: здоровье врагов ×3, урон ×1.5, стойкость ×3 (немного сложнее: ×1.5, ×1.25, ×1.5; намного "
+            "сложнее: ×5, ×2, ×5). «Авто» доходит до «Сложнее» для полной команды. Свои: ваши значения, каждое от 1 "
+            "(как в игре) до 10."), SEAMLESS_ENEMIES, s["yt_enemies"])
+        rules.add(enemies)
+        custom_rows = []
+        for key, title in zip(yharnam.CUSTOM_ENEMIES, ("Здоровье ×", "Урон ×", "Стойкость ×")):
+            row = Adw.SpinRow.new_with_range(1, 10, 0.25)
+            row.set_title(tr(title))
+            row.set_digits(2)
+            try:
+                row.set_value(min(10.0, max(1.0, float(str(s.get(key, yharnam.DEFAULTS[key])).replace(",", ".")))))
+            except ValueError:
+                row.set_value(float(yharnam.DEFAULTS[key]))
+            row.connect("notify::value", lambda r, _p, key=key: self.set_seamless(key, f"{r.get_value():g}"))
+            rules.add(row)
+            custom_rows.append(row)
+
+        def show_custom(*_args):
+            for row in custom_rows:
+                row.set_visible(combo_value(enemies) == "custom")
+        enemies.connect("notify::selected", lambda row, _p: (self.set_seamless("yt_enemies", combo_value(row)),
+                                                             show_custom()))
+        show_custom()
+        tempo = combo_row(tr("Темп боссов"), tr(
+            "Боссы меньше отдыхают между атаками и быстрее поворачиваются; их приёмы и урон остаются как в игре."),
+            SEAMLESS_TEMPOS, s["yt_tempo"] if s["yt_tempo"] in yharnam.BOSS_TEMPOS else "")
+        tempo.connect("notify::selected", lambda row, _p: self.set_seamless("yt_tempo", combo_value(row)))
+        rules.add(tempo)
+        for key, title, subtitle in (
+                ("yt_rot", "Гниль: каждая настоящая смерть даёт штраф (до 5)",
+                 "Лампа, новый уровень, босс, ваш убийца или ваше пятно крови снимают его."),
+                ("yt_travel", "Путь вместе",
+                 "Лампа или надгробие предлагают взять с собой всю команду. Выкл.: каждый путешествует сам."),
+                ("yt_vote", "С голосованием", "У команды 20 с; одно «нет» отменяет путь."),
+                ("yt_revive", "Воскрешение: павший охотник падает, и союзники поднимают его ударами",
+                 "Выкл.: павший охотник умирает по-настоящему, как в обычной игре.")):
+            row = Adw.SwitchRow(title=tr(title), subtitle=tr(subtitle), active=bool(s[key]))
+            self.keep_seamless(row, key)
+            rules.add(row)
+            if key == "yt_travel":
+                travel = row
+            elif key == "yt_vote":
+                vote = row
+        vote.set_sensitive(travel.get_active())
+        travel.connect("notify::active", lambda row, _p: vote.set_sensitive(row.get_active()))
+        page.add(rules)
+
+        game = Adw.PreferencesGroup(title=tr("Изображение и персонажи"), description=tr(
+            "Бесшовный кооператив — это игра этого порта со всеми настройками лаунчера: изображение, частота кадров, "
+            "управление, моды и патчи. Папка игры используется как есть: в ней ничего не меняется."))
+        saves = yharnam.user_dir(DATA_DIR) / "savedata"
+        saves_row = Adw.ActionRow(title=tr("Свои персонажи"), subtitle=tr(
+            "Отдельно от обычных сохранений: {}. Лучше начать новую игру; свои сохранения можно перенести сюда "
+            "вручную.").format(saves))
+        saves_row.set_subtitle_selectable(True)
+        saves_row.add_suffix(flat_button("folder-open-symbolic", tr("Открыть в файловом менеджере"),
+                                         lambda _b: open_folder(self, saves)))
+        game.add(saves_row)
+        steam = Adw.ActionRow(title=tr("Steam и игровой режим Steam Deck"), subtitle=tr(
+            "Бесшовный кооператив без окна лаунчера, с сохранёнными настройками: Bloodborne-bbport-x86_64.AppImage "
+            "--play --seamless (обычная игра: --play)"))
+        steam.set_subtitle_selectable(True)
+        game.add(steam)
+        game.add(Adw.ActionRow(title=tr("Сервер"), subtitle=tr(
+            "{}. Всем в команде нужен бесшовный кооператив лаунчера SuperMedo ({}).").format(
+                yharnam.SERVER, yharnam.VERSION)))
+        page.add(game)
+        return page
+
+    def keep_seamless(self, row, key):
+        """A switch of the Seamless co-op page saved as it changes (the page has no Play of the window's to wait
+        for)."""
+        row.connect("notify::active", lambda r, _p: self.set_seamless(key, r.get_active()))
+
+    def set_seamless(self, key, value):
+        self.settings[key] = value
+        save_settings(self.settings)
+
+    def seamless_said(self, text):
+        """The Seamless co-op Play row's line: `text`, or what the button does (None)."""
+        if text is None:
+            text = tr("Эта кнопка запускает бесшовный кооператив, а не обычную игру: кнопка «Запустить» вверху, как "
+                      "всегда, запускает обычную игру.") if yharnam.available(DATA_DIR) else tr(
+                "В этой сборке нет бесшовного кооператива (движок и программа BBSC не найдены)")
+        self.seamless_row.set_subtitle(GLib.markup_escape_text(text))
+        # A game running already is said by its Play (on_play_seamless): the normal game's end does not come here.
+        self.seamless_button.set_sensitive(yharnam.available(DATA_DIR) and not self.seamless_preparing)
+
+    def update_seamless_account(self):
+        name = online.account(self.settings)
+        self.seamless_account_row.set_subtitle(GLib.markup_escape_text(
+            tr("Вход выполнен: {}").format(name) if name else
+            tr("Вход не выполнен: войдите или создайте бесплатный аккаунт на странице «Онлайн»")))
+        self.seamless_sign_in.set_visible(not name)
+
+    def on_play_seamless(self, _button):
+        if self.process or self.seamless_preparing:
+            self.toasts.add_toast(Adw.Toast(title=tr("Игра уже запущена")))
+            return
+        self.store()
+        problem = seamless_problem(self.settings)
+        if problem:
+            text, where = problem
+            self.toasts.add_toast(Adw.Toast(title=text))
+            self.stack.set_visible_child_name(where)
+            return
+        # The owner (2026-11-06, the Windows launcher): every start says Seamless co-op keeps its own saves.
+        dialog = Adw.MessageDialog(transient_for=self, heading="Bloodborne", body=tr(
+            "Бесшовный кооператив использует свою папку сохранений. Для прохождения в бесшовном кооперативе "
+            "рекомендуется начать новую игру. Сохранения из основной игры могут вызвать проблемы. Если всё же хотите "
+            "их использовать, перенесите сохранения в папку seamless вручную."))
+        dialog.add_response("cancel", tr("Отмена"))
+        dialog.add_response("play", tr("Играть"))
+        dialog.set_default_response("play")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, response: response == "play" and self.start_seamless())
+        dialog.present()
+
+    def start_seamless(self):
+        """The game view and co-op event files in a helper thread (prepare_seamless), then seamless_prepared."""
+        if self.process or self.seamless_preparing:
+            return
+        settings = dict(self.settings)
+        self.seamless_preparing = True
+        self.launch_button.set_sensitive(False)  # no normal start while this one is being prepared
+        self.seamless_said(tr("Подготовка игры; она откроется в своём окне…"))
+        self.close_run_log()
+        self.log_view.get_buffer().set_text("")
+        self.append_log(f"BBSC: Yharnam Together {yharnam.VERSION} · {yharnam.SERVER}\n")
+        self.stack.set_visible_child_name("log")
+
+        def say(line):
+            GLib.idle_add(lambda: self.append_log(line + "\n") and False)
+        run_in_background(lambda: prepare_seamless(settings, say), self.seamless_prepared)
+
+    def seamless_prepared(self, result):
+        """On the GTK thread: Seamless co-op's game started with prepare_seamless's environment (or what stopped
+        it said); its output to the Log page and seamless/user/log/console.txt (not the normal game's
+        last_run.log)."""
+        self.seamless_preparing = False
+        self.launch_button.set_sensitive(True)
+        if isinstance(result, Exception):
+            self.append_log(f"{result}\n")
+            self.seamless_said(tr("Бесшовный кооператив не запустился: {}").format(result))
+            self.toasts.add_toast(Adw.Toast(title=tr("Бесшовный кооператив не запустился")))
+            return
+        log = yharnam.console_log(DATA_DIR)
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            self.run_log = open(log, "w", encoding="utf-8", buffering=1)
+        except OSError:
+            self.run_log = None
+        launcher = Gio.SubprocessLauncher.new(
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+        launcher.set_environ([f"{k}={v}" for k, v in result.items()])
+        launcher.set_cwd(str(PORT_DIR))
+        try:
+            # setsid: the game and its helpers form one process group, stopped together (stop_game).
+            self.process = launcher.spawnv(["setsid", "bash", str(PORT_DIR / "run.sh")])
+        except GLib.Error as error:
+            self.close_run_log()
+            self.seamless_said(tr("Не удалось запустить: {}").format(error.message))
+            return
+        self.stream = Gio.DataInputStream.new(self.process.get_stdout_pipe())
+        self.read_line()
+        self.process.wait_async(None, self.on_seamless_exit)
+        self.update_launch_button()
+        self.seamless_said(tr("Игра запущена."))
+
+    def on_seamless_exit(self, process, result):
+        self.on_exit(process, result)
+        try:
+            yharnam.learn_from_log(DATA_DIR)  # the server key the game trusted on first use, pinned from now on
+        except OSError:
+            pass
+        self.seamless_said(None)
+
     # --- log page ------------------------------------------------------------------------
 
     def build_log_page(self):
@@ -1256,7 +1547,47 @@ def play():
     os.execvpe("bash", ["bash", str(PORT_DIR / "run.sh")], game_environment(settings))
 
 
+def play_seamless():
+    """--play --seamless: Seamless co-op with the saved settings, no window (a Steam entry, Steam Deck game mode), as
+    its page's Play starts it. Its output goes to the console and to seamless/user/log/console.txt."""
+    settings = load_settings()
+    set_language(settings.get("ui_language", ""))
+    problem = seamless_problem(settings)
+    if problem:
+        print(f"bbport: {problem[0]}", file=sys.stderr)
+        return 1
+    print(f"BBSC: Yharnam Together {yharnam.VERSION} · {yharnam.SERVER}", flush=True)
+    try:
+        env = prepare_seamless(settings, say=lambda line: print(line, flush=True))
+    except (RuntimeError, OSError, ValueError) as error:
+        print(f"bbport: {error}", file=sys.stderr)
+        return 1
+    log = yharnam.console_log(DATA_DIR)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    process = subprocess.Popen(["bash", str(PORT_DIR / "run.sh")], cwd=PORT_DIR, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # Steam's stop (SIGTERM) goes on to run.sh, which ends the game and removes its mod view.
+    signal.signal(signal.SIGTERM, lambda *_args: process.terminate())
+    with open(log, "w", encoding="utf-8", errors="replace", buffering=1) as out:
+        for raw in iter(process.stdout.readline, b""):
+            text = raw.decode("utf-8", "replace")
+            out.write(text)
+            try:
+                sys.stdout.write(text)
+                sys.stdout.flush()
+            except (OSError, ValueError):
+                pass
+    code = process.wait()
+    try:
+        yharnam.learn_from_log(DATA_DIR)
+    except OSError:
+        pass
+    return code
+
+
 if __name__ == "__main__":
+    if "--play" in sys.argv[1:] and "--seamless" in sys.argv[1:]:
+        sys.exit(play_seamless())
     if "--play" in sys.argv[1:]:
         sys.exit(play())
     sys.exit(LauncherApp().run(sys.argv))

@@ -42,10 +42,10 @@ PATCH_VERSION = '01.09'
 MAX_LOG_LINES = 6000
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # This build; GitHub release tags are windows-v<VERSION>.
-VERSION = '1.9.8.6'
+VERSION = '1.9.8.5'
 # A beta of VERSION (its number), or 0: shown as 'v1.9.5 beta 1', and the release of VERSION itself is
 # offered as its update.
-BETA = 0
+BETA = 2
 VERSION_TEXT = f'{VERSION} beta {BETA}' if BETA else VERSION
 BETA_PAGE = 'https://github.com/Bloodborne-Port-supermedo/bbport-supermedo/releases'
 # The port's Discord application (discord.com/developers: its Application ID; an art asset named
@@ -3946,26 +3946,6 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
         self.note(f, _("Server: {}. Everyone in the team needs this launcher's Seamless co-op ({}).").format(
             bbport_yharnam.SERVER, bbport_yharnam.VERSION), top=6)
 
-        # Its own desktop shortcut and Steam entry (Play Bloodborne.exe --seamless), beside the normal game's.
-        self.section(f, _('Shortcuts'))
-        shortcuts = ttk.Frame(f)
-        button = ttk.Button(shortcuts, text=_('Desktop shortcut', 'Ярлык на рабочем столе'),
-                            command=self.seamless_shortcut)
-        button.pack(side='left')
-        # Named with the page in the search: the normal game's buttons keep their own titles first.
-        self.index_entry(button, _('Seamless co-op') + ': ' + _('Desktop shortcut', 'Ярлык на рабочем столе'),
-                         key='button:seamless_shortcut')
-        button = ttk.Button(shortcuts, text=_('Add to Steam'), command=lambda: self.add_to_steam(seamless=True))
-        button.pack(side='left', padx=(6, 0))
-        self.index_entry(button, _('Seamless co-op') + ': ' + _('Add to Steam'), key='button:seamless_steam')
-        if not bbport_yharnam.available(PORT_DIR):
-            for button in shortcuts.winfo_children():
-                button.state(['disabled'])
-        self.row(f, '', shortcuts,
-                 _('Both start Seamless co-op straight away with the settings saved in this launcher, as '
-                   '"Bloodborne Seamless co-op"; the normal game keeps its own shortcut and Steam entry.'),
-                 key='button:seamless_shortcut')
-
     def play_seamless(self):
         """Seamless co-op's Play: the game view, the co-op event files and the server's addresses are made in a
         helper thread (bbport_yharnam.prepare), then this port's own game starts with the seamless engine
@@ -3991,7 +3971,11 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
             self.show('game')
             return
         # The owner (2026-11-06): every start says Seamless co-op keeps its own saves; a new game is best.
-        if not self.seamless_saves_said():
+        if not self.messagebox.askokcancel('Bloodborne', _(
+                'Seamless coop uses its own save file folder. It is recommended to start a new game for a seamless '
+                'coop playthrough. Using your save files from the main game might cause some issues. If you want to '
+                'use it despite the risk - you have to manually put your saves into seamless folder.'),
+                parent=self.root):
             return
         if not self.save_settings():
             return
@@ -6510,48 +6494,10 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
         else:
             self.messagebox.showerror('Bloodborne', result.stderr.decode(errors='replace')[:400])
 
-    def seamless_shortcut(self):
-        """Bloodborne Seamless co-op.lnk on the desktop: Seamless co-op straight away (Play Bloodborne.exe
-        --seamless: main, play_seamless_without_window), as its Steam entry; the normal Bloodborne.lnk opens this
-        launcher."""
-        if not self.seamless_saves_said():
-            return
-        self.collect()  # the start reads the saved settings
-        if FROZEN:
-            target, arguments, icon = PORT_DIR / 'Play Bloodborne.exe', '--seamless', f'{sys.executable},0'
-        else:  # a source tree: the launcher script with the windowless Python
-            pythonw = Path(sys.executable).with_name('pythonw.exe')
-            target = pythonw if pythonw.exists() else Path(sys.executable)
-            arguments = f'"{Path(__file__).resolve()}" --play --seamless'
-            icon = PORT_DIR / 'launcher' / 'bloodborne.ico'
-
-        def quoted(value):  # a PowerShell string as it is: an apostrophe in a folder name stays one
-            return "'" + str(value).replace("'", "''") + "'"
-        script = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath("Desktop")'
-                  '+"\\Bloodborne Seamless co-op.lnk");'
-                  f'$s.TargetPath={quoted(target)};$s.Arguments={quoted(arguments)};'
-                  f'$s.WorkingDirectory={quoted(PORT_DIR)};$s.IconLocation={quoted(icon)};$s.Save()')
-        result = subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True,
-                                creationflags=NO_WINDOW)
-        if result.returncode == 0:
-            self.messagebox.showinfo('Bloodborne', _('Shortcut created on the desktop.', 'Ярлык создан на рабочем столе.'))
-        else:
-            self.messagebox.showerror('Bloodborne', result.stderr.decode(errors='replace')[:400])
-
-    def seamless_saves_said(self):
-        """The notice every Seamless co-op Play gives (its own saves), given when its shortcut or Steam entry is made:
-        those start without the launcher's window. False when the player cancels."""
-        return self.messagebox.askokcancel('Bloodborne', _(
-            'Seamless coop uses its own save file folder. It is recommended to start a new game for a seamless '
-            'coop playthrough. Using your save files from the main game might cause some issues. If you want to '
-            'use it despite the risk - you have to manually put your saves into seamless folder.'), parent=self.root)
-
-    def add_to_steam(self, seamless=False):
+    def add_to_steam(self):
         """Bloodborne in the Steam library (a non-Steam game that starts Play Bloodborne.exe). Steam has to close
         for it: the wait for that (up to half a minute) and the writing run in a helper thread, as the window froze
-        while it waited on the Tk thread. The window closed meanwhile only hides until it is done (close).
-        `seamless`: "Bloodborne Seamless co-op", its own entry (Play Bloodborne.exe --seamless) beside the normal
-        game's (bbport_steam.seamless_options)."""
+        while it waited on the Tk thread. The window closed meanwhile only hides until it is done (close)."""
         if getattr(self, 'steam_adding', False):  # a second click while the first one waits for Steam
             self.messagebox.showinfo('Bloodborne', _('Bloodborne is still being added to Steam: Steam closes for it '
                                                      'first, which can take up to half a minute.'))
@@ -6562,16 +6508,11 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
         if not configs:
             self.messagebox.showerror('Bloodborne', _('Steam was not found on this PC (or nobody has signed in to it yet).'))
             return
-        if seamless and not self.seamless_saves_said():
-            return
         if FROZEN:
             exe, options = PORT_DIR / 'Play Bloodborne.exe', ''
         else:
             pythonw = Path(sys.executable).with_name('pythonw.exe')
             exe, options = (pythonw if pythonw.exists() else Path(sys.executable)), f'"{Path(__file__).resolve()}" --play'
-        name = 'Bloodborne Seamless co-op' if seamless else 'Bloodborne'
-        if seamless:
-            options = (options + ' --seamless').strip()
         self.collect()  # Play Bloodborne.exe starts the game with the saved settings
         running = bbport_steam.steam_running()
         if running and not self.messagebox.askyesno('Bloodborne', _('Steam has to close while the game is added; it '
@@ -6588,10 +6529,7 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
             else:
                 if running:
                     os.startfile('steam://open/games')
-                if not closing and seamless:
-                    self.messagebox.showinfo('Bloodborne', _('Bloodborne Seamless co-op is in your Steam library. '
-                                                             'It starts with the settings saved in this launcher.'))
-                elif not closing:  # closed, Steam's library with the game is the answer
+                if not closing:  # closed, Steam's library with the game is the answer
                     self.messagebox.showinfo('Bloodborne', _('Bloodborne is in your Steam library. It starts with '
                                                              'the settings saved in this launcher.'))
             if closing:
@@ -6611,7 +6549,7 @@ class Launcher(bbport_setup.SetupMixin, bbport_help.HelpMixin, bbport_search.Sea
                         return
                     time.sleep(1)  # Steam writes its files as it exits
                 for config in configs:
-                    bbport_steam.add_shortcut(config / 'shortcuts.vdf', name, str(exe), str(PORT_DIR),
+                    bbport_steam.add_shortcut(config / 'shortcuts.vdf', 'Bloodborne', str(exe), str(PORT_DIR),
                                               str(exe), options)
             except Exception as error:  # the button always answers
                 problem = _('Could not add the game to Steam: {}').format(error_text(error))
@@ -6986,72 +6924,6 @@ def play_without_window(settings):
     return code
 
 
-def seamless_signed_in(settings):
-    """Seamless co-op's sign-in: the SuperMedo account of the Online page (Launcher.play_seamless asks the same)."""
-    return bool(str(settings.get('supermedo_npid') or '').strip() and settings.get('supermedo_pass'))
-
-
-def play_seamless_without_window(settings):
-    """--play --seamless (Seamless co-op's desktop shortcut and Steam entry): Seamless co-op as its page's Play starts
-    it (Launcher.play_seamless, seamless_start), without the window: the game view, the co-op event files, the
-    server's addresses and the mods view, then this port's game with the seamless engine. The output goes to the
-    console when there is one and to seamless\\user\\log\\console.txt, as from the page. Returns the game's exit code,
-    or the text of what stopped the preparation."""
-    attach_stdio()
-    if game_underway():
-        front_game_window()
-        print('Play: a game is being prepared or runs already; its window was brought to the front')
-        return 0
-
-    def say(line):
-        try:
-            print(line)
-        except (OSError, ValueError):
-            pass
-    say(f'BBSC: Yharnam Together {bbport_yharnam.VERSION} · {bbport_yharnam.SERVER}')
-    graphics = load_ini(settings)[0]
-    try:
-        bbport_yharnam.learn_from_log(PORT_DIR)  # the last run's first-use key, before its log is rotated
-        game_dir = settings['game_dir']
-        if bbport_yharnam.needs_prepare(PORT_DIR, game_dir):
-            root, note = bbport_yharnam.prepare(PORT_DIR, game_dir, lambda folder: (game_info(folder) or (None, None))[1],
-                                                say=say)
-        else:
-            root, note = bbport_yharnam.view_root(PORT_DIR), ''
-            bbport_yharnam.copy_events(PORT_DIR, root)
-        ip = bbport_yharnam.server_ip(settings)  # the relay's with the Russia route on
-        bbport_yharnam.write_host_overrides(PORT_DIR, ip, bbport_yharnam.ports(settings)[2])
-        view, config, hud_note = bbport_yharnam.mods_view(
-            PORT_DIR, Path(root) / bbport_yharnam.TITLE, settings['mods_dir'] or str(DATA_DIR / 'mods'),
-            DATA_DIR / 'mods.json', settings['mods_enabled'])
-        bbport_yharnam.rotate_logs(PORT_DIR)
-    except (RuntimeError, OSError, ValueError) as error:
-        say(str(error))
-        return str(error) or _('Seamless co-op could not start.')
-    env = bbport_yharnam.environment(PORT_DIR, root, settings, ip, bbport_yharnam.link_key(PORT_DIR),
-                                     game_environment({**settings, 'online': False}, graphics), (view, config))
-    log = bbport_yharnam.user_dir(PORT_DIR) / 'log' / 'console.txt'
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with open(log, 'w', encoding='utf-8', errors='replace', buffering=1) as out:
-        for line in filter(None, (note, hud_note)):
-            out.write(line + '\n')
-        process = subprocess.Popen(run_command(), cwd=PORT_DIR, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-        for raw in iter(process.stdout.readline, b''):
-            text = raw.decode('utf-8', errors='replace')
-            out.write(text.replace('\r\n', '\n'))
-            try:
-                sys.stdout.write(text)
-            except (OSError, ValueError):
-                pass
-        code = process.wait()
-    try:
-        bbport_yharnam.learn_from_log(PORT_DIR)
-    except Exception:  # only the first-use key of a new server: never the start's outcome
-        pass
-    return code
-
-
 def version_tuple(text):
     return tuple(int(number) for number in re.findall(r'\d+', text or ''))
 
@@ -7361,26 +7233,7 @@ def main():
     restore_benchmark_backup(Path(settings.get('user_dir') or DATA_DIR / 'user'))
     # Without a usable game folder there is nothing to play yet: open the launcher instead.
     page, failed, problem = 'play', None, None
-    if '--play' in args and '--seamless' in args:
-        # Seamless co-op's shortcut and Steam entry: what it needs and the start cannot ask for opens the launcher
-        # on the Seamless co-op page (its Play asks), what failed is said there.
-        system = bbport_help.system_problem(settings.get('game_dir'))
-        if system:
-            page, problem = 'game', (system, 'game')
-        elif not (Path(settings['game_dir'] or '.') / 'eboot.bin').is_file() or not CONFIG_FILE.exists():
-            page = 'game'
-        elif not bbport_yharnam.available(PORT_DIR) or not seamless_signed_in(settings):
-            page = 'seamless'
-        else:
-            result = play_seamless_without_window(settings)
-            if result == 0:
-                sys.exit(0)
-            # Ended with an error: the launcher opens on its page, as after its own Play (seamless_ended; the
-            # normal game's Help reads the normal game's log, not seamless\user\log\console.txt).
-            page = 'seamless'
-            if isinstance(result, str):
-                problem = (result, 'seamless')
-    elif '--play' in args and (Path(settings['game_dir'] or '.') / 'eboot.bin').is_file() and CONFIG_FILE.exists():
+    if '--play' in args and (Path(settings['game_dir'] or '.') / 'eboot.bin').is_file() and CONFIG_FILE.exists():
         # What cannot be repaired is said before the start, in the launcher's window (there is none otherwise).
         problem = start_problem(settings)
         if problem:

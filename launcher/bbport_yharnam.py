@@ -89,14 +89,26 @@ def folder(port_dir):
     return Path(port_dir) / FOLDER_NAME
 
 
+# The Linux launcher (bbport_launcher.py): the AppImage is read-only, so the player's seamless folder is in its data
+# directory (folder(data_dir)) and BBSC's program (tools, scripts, event-reference.json) and the seamless engine are
+# the package's own, set here. None (Windows): both in the port's folder, as before.
+PROGRAM_DIR = None
+ENGINE_PATH = None
+
+
+def program_folder(port_dir):
+    """BBSC's program files: the package's (PROGRAM_DIR) on Linux, the seamless folder on Windows."""
+    return Path(PROGRAM_DIR) if PROGRAM_DIR else folder(port_dir)
+
+
 def engine(port_dir):
     """This port's engine with BBSC's co-op (its own build, beside the normal bb-probe.exe, which it never
     changes)."""
-    return Path(port_dir) / 'bin' / ENGINE
+    return Path(ENGINE_PATH) if ENGINE_PATH else Path(port_dir) / 'bin' / ENGINE
 
 
 def event_tool(port_dir):
-    return folder(port_dir) / 'tools' / 'party_boss_events.py'
+    return program_folder(port_dir) / 'tools' / 'party_boss_events.py'
 
 
 def user_dir(port_dir):
@@ -322,10 +334,10 @@ def junctions_work(path):
     probe = path / '.junction-probe'
     try:
         path.mkdir(parents=True, exist_ok=True)
-        if is_junction(probe):
-            os.rmdir(probe)
+        if is_link(probe):
+            remove_link(probe)
         make_junction(probe, path)
-        os.rmdir(probe)
+        remove_link(probe)  # a junction on Windows, a symlink elsewhere (os.rmdir refuses a symlink)
         return True
     except OSError:
         return False
@@ -432,7 +444,7 @@ def prepare(port_dir, game_dir, version_of, say=print, call=subprocess.call):
     if code != 0 or not manifest.is_file():
         raise RuntimeError(f'Making the co-op event files failed (log: {log}).')
     note = ''
-    reference = base / 'event-reference.json'
+    reference = program_folder(port_dir) / 'event-reference.json'
     if reference.is_file():
         differ = event_differences(json.loads(manifest.read_text(encoding='utf-8')),
                                    json.loads(reference.read_text(encoding='utf-8')))
@@ -471,7 +483,7 @@ HUD_FILE = ('dvdroot_ps4', 'menu', 'fe.gfx')
 def hud_patcher(port_dir):
     """BBSC's scripts\\hud_patch.py (its party HUD: the party list and party death's YOU ARE DOWN banner in the
     game's own HUD movie), loaded from the seamless folder; None without it."""
-    path = folder(port_dir) / 'scripts' / 'hud_patch.py'
+    path = program_folder(port_dir) / 'scripts' / 'hud_patch.py'
     if not path.is_file():
         return None
     import importlib.util

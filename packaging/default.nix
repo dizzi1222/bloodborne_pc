@@ -13,17 +13,25 @@ let
   # (appimage.sh runs nix with --impure) bundles the local fsr4_411 for one's own devices.
   fsr411 = builtins.getEnv "BB_PACKAGE_FSR411" == "1";
   assetDirs = [ "scripts" "patches" "fsr4_shaders" "launcher" ] ++ lib.optional fsr411 "fsr4_411";
+  # Seamless co-op (launcher/bbport_yharnam.py), when the tree has it: its engine (this port's engine with
+  # BBSC's co-op, built in its own tree; appimage.sh copies it from BB_SEAMLESS_OUT) and BBSC's program
+  # (its event tool, party HUD script and licences: scripts/fetch_yharnam.py's out/seamless).
+  seamlessEngine = [
+    "out/seamless-engine" "out/seamless-engine/bb-probe" "out/seamless-engine/bb-gpu-capabilities"
+    "out/seamless-engine/gpu" "out/seamless-engine/gpu/libbbgpu.so"
+  ];
   # Only what the package needs (the tree also holds builds, profiles and captures).
   wanted = [
     "run.sh" "run.py" "out" "out/bb-probe" "out/bb-gpu-capabilities" "out/gpu" "out/gpu/libbbgpu.so"
-  ] ++ assetDirs;
+    "out/seamless"
+  ] ++ seamlessEngine ++ assetDirs;
   src = builtins.path {
     name = "bbport-src";
     path = root;
     filter = path: type:
       let rel = lib.removePrefix (toString root + "/") (toString path);
       in builtins.elem rel wanted
-        || lib.any (dir: lib.hasPrefix (dir + "/") rel) assetDirs;
+        || lib.any (dir: lib.hasPrefix (dir + "/") rel) (assetDirs ++ [ "out/seamless" ]);
   };
   python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
   # run.sh's scripts: Pillow turns the game's trophy pictures into the pop-up's (run.py write_trophy_icons).
@@ -72,7 +80,7 @@ pkgs.stdenv.mkDerivation {
   dontConfigure = true;
   # The binaries live under share/ (next to the scripts run.sh expects): strip them too, which
   # also drops the compiler and header paths their debug info would keep in the closure.
-  stripDebugList = [ "share/bbport/bin/gpu" ];
+  stripDebugList = [ "share/bbport/bin/gpu" "share/bbport/bin/seamless/gpu" ];
   # patchelf (RPATH shrinking) corrupts the non-PIE game binary's symbol versions; it finds
   # its library through $ORIGIN/gpu and its other libraries through the build's RUNPATH.
   dontPatchELF = true;
@@ -102,6 +110,17 @@ pkgs.stdenv.mkDerivation {
     install -m755 out/bb-probe $d/bin/bb-probe
     install -m755 out/bb-gpu-capabilities $d/bin/bb-gpu-capabilities
     install -Dm755 out/gpu/libbbgpu.so $d/bin/gpu/libbbgpu.so
+    # Seamless co-op: its engine beside the normal one (its own libbbgpu.so through $ORIGIN/gpu, its own
+    # bb-gpu-capabilities: run.sh takes it from BB_PROBE's folder) and BBSC's program (the launcher's
+    # bbport_yharnam.PROGRAM_DIR). Without them the launcher's Seamless co-op page says the build has none.
+    if [ -f out/seamless-engine/bb-probe ]; then
+      install -Dm755 out/seamless-engine/bb-probe $d/bin/seamless/bb-probe
+      install -m755 out/seamless-engine/bb-gpu-capabilities $d/bin/seamless/bb-gpu-capabilities
+      install -Dm755 out/seamless-engine/gpu/libbbgpu.so $d/bin/seamless/gpu/libbbgpu.so
+    fi
+    if [ -d out/seamless ]; then
+      cp -r out/seamless $d/seamless
+    fi
     runHook postInstall
   '';
   postFixup = ''

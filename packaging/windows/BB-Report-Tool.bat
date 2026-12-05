@@ -22,7 +22,7 @@ exit /b
 # ------------------------------------------------------------------------------------------
 $ErrorActionPreference = 'SilentlyContinue'
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
-$ToolVersion = '1.7.10'
+$ToolVersion = '1.7.9'
 Add-Type -AssemblyName System.Windows.Forms
 
 $secrets = New-Object System.Collections.ArrayList
@@ -40,12 +40,7 @@ function Hide-Private([string]$text) {
     $text = [regex]::Replace($text, '(?i)\b(addr|peerAddr|localAddr|mappedAddr|server_addr)=0x[0-9a-f]+', '$1=<hidden>')
     $text = [regex]::Replace($text, '(?i)\b(external IP|lan)=[^\s,;)]+', '$1=<ip>')
     $octet = '(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)'
-    # The port's own four-part version (1.9.8.4) has an IP address's shape: kept as it is (reports
-    # showed "Port version : <ip>", 2026-11-11).
-    $own = [regex]::Match("$portVersion", '^\d+(\.\d+){3}(?![\d.])').Value
-    if ($own) { $text = $text.Replace($own, '<<port-version>>') }
     $text = [regex]::Replace($text, "(?<![\d.])(?!127\.0\.0\.1(?![\d.]))(?!0\.0\.0\.0(?![\d.]))(?:$octet\.){3}$octet(?![\d.])", '<ip>')
-    if ($own) { $text = $text.Replace('<<port-version>>', $own) }
     foreach ($s in @($env:USERNAME, (Split-Path -Leaf $env:USERPROFILE), $env:COMPUTERNAME) + $secrets) {
         if ($s -and $s.Length -ge 3 -and $s -notin 'user', 'users', 'admin', 'owner', 'game', 'mods') { $text = [regex]::Replace($text, [regex]::Escape($s), '<hidden>', 'IgnoreCase') }
     }
