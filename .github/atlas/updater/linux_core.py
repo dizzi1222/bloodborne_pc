@@ -51,8 +51,10 @@ from i18n import tr
 
 FORK_REPO = "dizzi1222/bloodborne_pc"
 UPSTREAM_REPO = "Supermedo/bloodborne_pc"
-# The SuperMedo Linux release the edition is built from (atlas-linux branch).
+# The SuperMedo Linux release of editions published without atlas-linux.json (the first one).
+# Later editions name their base in that asset: CI builds each new SuperMedo Linux release.
 BASE_RELEASE = "linux-seamless-beta.1"
+LINUX_APPIMAGE = "Bloodborne-Linux-x86_64.AppImage"
 RELEASE_PREFIX = "hunters-atlas-linux-v"
 APPIMAGE_ASSET = "Bloodborne-HuntersAtlas-Linux-x86_64.AppImage"
 MODULES_RE = re.compile(r"^Hunters-Atlas-(\d+(?:\.\d+)*)-native-modules\.zip$")
@@ -125,6 +127,8 @@ class LinuxRelease:
     modules: Asset
     mod_version: str
     html_url: str
+    info_url: str = ""
+    base: str = BASE_RELEASE
 
     @property
     def host_version(self) -> str:  # gui.py's name for what is installed
@@ -316,9 +320,10 @@ class Updater:
             if not appimage.sha256 or not modules.sha256:
                 continue  # never install what cannot be verified
             version = tag[len(RELEASE_PREFIX):]
+            info = _asset(release, "atlas-linux.json")
             found.append(LinuxRelease(tag, version, vtuple(version), bool(release.get("prerelease")),
                                       appimage, modules, MODULES_RE.match(modules.name).group(1),
-                                      release.get("html_url", "")))
+                                      release.get("html_url", ""), info.url if info else ""))
         found.sort(key=lambda r: r.vtuple)
         return found
 
@@ -333,22 +338,34 @@ class Updater:
         return asset
 
     def latest_official_linux(self) -> str:
+        """SuperMedo's newest release with a Linux AppImage (what CI builds the edition on)."""
         try:
-            for release in http_json(f"https://api.github.com/repos/{self.upstream_repo}/releases?per_page=30"):
-                tag = release.get("tag_name", "")
-                if tag.startswith("linux") and not release.get("draft"):
-                    return tag
+            releases = [r for r in http_json(f"https://api.github.com/repos/{self.upstream_repo}/releases?per_page=50")
+                        if not r.get("draft") and any(a.get("name") == LINUX_APPIMAGE for a in r.get("assets", []))]
+            return max(releases, key=lambda r: r["published_at"])["tag_name"] if releases else ""
         except Exception:
-            pass
-        return ""
+            return ""
+
+    def edition_base(self, release: LinuxRelease) -> str:
+        if release.info_url:
+            try:
+                import urllib.request
+                from core import UA
+                req = urllib.request.Request(release.info_url, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    release.base = json.load(resp).get("base") or BASE_RELEASE
+            except Exception:
+                pass
+        return release.base
 
     def plan(self, force: bool = False, skip_mod: bool = False) -> Plan:
         local = self.local_state()
         releases = self.releases()
         best = releases[-1] if releases else None
         official = self.latest_official_linux()
+        base = self.edition_base(best) if best else BASE_RELEASE
         plan = Plan(local, UpstreamInfo(official) if official else None, best,
-                    UpstreamInfo(BASE_RELEASE), ModInfo(best.mod_version) if best else None)
+                    UpstreamInfo(base), ModInfo(best.mod_version) if best else None)
         if not best:
             plan.warning = tr("Todavía no hay una versión de Hunter's Atlas para Linux publicada.",
                               "No Hunter's Atlas Linux release has been published yet.")
@@ -360,9 +377,12 @@ class Updater:
             plan.needs_data = not data_ok
             plan.needs_mod = force or not (modules_ok and data_ok) or local.state.get("modules_sha256") != best.modules.sha256
         plan.up_to_date = not plan.has_work
-        if official and official != BASE_RELEASE:
-            plan.warning = tr(f"SuperMedo publicó {official}; la edición Atlas sigue basada en {BASE_RELEASE}.",
-                              f"SuperMedo published {official}; the Atlas edition is still based on {BASE_RELEASE}.")
+        if official and official != base:
+            plan.warning = tr(f"SuperMedo publicó {official}; la edición Atlas para esa versión todavía no está "
+                              f"disponible (se compila sola en unas horas). La última con el mapa es {best.version} "
+                              f"({base}).",
+                              f"SuperMedo published {official}; the Atlas edition for it is not available yet (it "
+                              f"builds itself within a few hours). The latest with the map is {best.version} ({base}).")
         return plan
 
     # ------------------------------------------------------------ apply
@@ -405,7 +425,7 @@ class Updater:
                     backup.mkdir(parents=True, exist_ok=True)
                     os.replace(self.appimage, backup / APP_NAME)
                 os.replace(part, self.appimage)
-                state.update(tag=best.tag, version=best.version, base=BASE_RELEASE,
+                state.update(tag=best.tag, version=best.version, base=best.base,
                              appimage_sha256=best.appimage.sha256, appimage_size=best.appimage.size)
                 self.log(tr(f"AppImage instalado: {self.appimage}", f"AppImage installed: {self.appimage}"), "ok")
             if plan.needs_mod:
