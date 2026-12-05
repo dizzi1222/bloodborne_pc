@@ -242,6 +242,17 @@ def _extract(archive: Path, dest: Path) -> None:
         z.extractall(dest)
 
 
+def _write_entry(path: Path, text: str) -> None:
+    """Writes a menu entry, keeping a NoDisplay=true or Hidden=true the player added (an entry they
+    hid stays hidden after updates)."""
+    try:
+        keep = [line for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip().lower() in ("nodisplay=true", "hidden=true")]
+    except OSError:
+        keep = []
+    path.write_text(text + "".join(line + "\n" for line in keep), encoding="utf-8")
+
+
 def _desktop_quote(path: Path) -> str:
     text = str(path).replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
     return f'"{text}"'
@@ -531,7 +542,7 @@ class Updater:
             "Comment=Bloodborne (bbport, Linux) with the Hunter's Atlas map\n"
             f"Exec=env BB_DATA_DIR={_desktop_quote(self.root)} {_desktop_quote(self.appimage)}\n"
             "Icon=applications-games\nCategories=Game;\nTerminal=false\n")
-        (apps / DESKTOP_GAME).write_text(game, encoding="utf-8")
+        _write_entry(apps / DESKTOP_GAME, game)
         if getattr(sys, "frozen", False):
             installed = self.app_dir / UPDATER_NAME
             current = Path(sys.executable).resolve()
@@ -544,7 +555,7 @@ class Updater:
                 "Comment=Update Hunter's Atlas for Linux\n"
                 f"Exec={_desktop_quote(installed)} --port {_desktop_quote(self.root)}\n"
                 "Icon=system-software-update\nCategories=Game;Utility;\nTerminal=false\n")
-            (apps / DESKTOP_UPDATER).write_text(updater, encoding="utf-8")
+            _write_entry(apps / DESKTOP_UPDATER, updater)
         self.log(tr(f"Accesos creados en {apps}", f"Shortcuts written to {apps}"), "muted")
 
     def prune_backups(self, keep: Path) -> None:
