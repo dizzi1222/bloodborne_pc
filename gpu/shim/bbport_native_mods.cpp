@@ -26,15 +26,22 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
 namespace BbNativeMods {
 namespace {
 
-struct LoadedMod {
+// A loaded module: HMODULE on Windows, the dlopen handle on Linux.
 #ifdef _WIN32
-    HMODULE library{};
+using ModuleHandle = HMODULE;
+#else
+using ModuleHandle = void*;
 #endif
+
+struct LoadedMod {
+    ModuleHandle library{};
     const BbNativeModV1* api{};
     std::string configured_id;
 };
@@ -98,7 +105,31 @@ const BbNativeHostV1 host_api{
 };
 
 #ifdef _WIN32
-std::wstring Utf16(const std::filesystem::path& path) { return path.wstring(); }
+ModuleHandle OpenModule(const std::filesystem::path& path, std::string& error) {
+    ModuleHandle library = LoadLibraryExW(path.wstring().c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!library) error = "LoadLibraryEx failed";
+    return library;
+}
+void* ModuleSymbol(ModuleHandle library, const char* name) {
+    return reinterpret_cast<void*>(GetProcAddress(library, name));
+}
+void CloseModule(ModuleHandle library) { FreeLibrary(library); }
+#else
+// RTLD_LOCAL keeps the module's symbols (its own Dear ImGui, its runtime bridge) out of the
+// global scope; the module is linked -Bsymbolic with only bbport_native_mod_query exported, so
+// its calls stay inside it instead of binding to bbgpu's or bb-probe's symbols of the same name.
+ModuleHandle OpenModule(const std::filesystem::path& path, std::string& error) {
+    ModuleHandle library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!library) {
+        const char* reason = dlerror();
+        error = std::string("dlopen failed: ") + (reason ? reason : "unknown error");
+    }
+    return library;
+}
+void* ModuleSymbol(ModuleHandle library, const char* name) { return dlsym(library, name); }
+void CloseModule(ModuleHandle library) { dlclose(library); }
+#endif
 
 void LoadConfigured(const BbNativeGraphicsV1& graphics) {
     const char* file_name = std::getenv("BB_NATIVE_MODS_FILE");
@@ -118,26 +149,26 @@ void LoadConfigured(const BbNativeGraphicsV1& graphics) {
                 HostLog(BB_NATIVE_LOG_ERROR, id.c_str(), "module path is missing or not absolute");
                 continue;
             }
-            HMODULE library = LoadLibraryExW(Utf16(path).c_str(), nullptr,
-                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+            std::string open_error;
+            ModuleHandle library = OpenModule(path, open_error);
             if (!library) {
-                HostLog(BB_NATIVE_LOG_ERROR, id.c_str(), "LoadLibraryEx failed");
+                HostLog(BB_NATIVE_LOG_ERROR, id.c_str(), open_error.c_str());
                 continue;
             }
             auto query = reinterpret_cast<BbNativeModQueryV1>(
-                GetProcAddress(library, "bbport_native_mod_query"));
+                ModuleSymbol(library, "bbport_native_mod_query"));
             const BbNativeModV1* api = query ? query(BBPORT_NATIVE_MOD_API_V1, &host_api) : nullptr;
             if (!api || api->struct_size < sizeof(BbNativeModV1) ||
                 api->api_version != BBPORT_NATIVE_MOD_API_V1 || !api->id || id != api->id ||
                 !api->initialize || !api->tick || !api->visible || !api->render ||
                 !api->handle_event || !api->route_pad || !api->captures_input) {
                 HostLog(BB_NATIVE_LOG_ERROR, id.c_str(), "module does not implement native-mod ABI v1");
-                FreeLibrary(library);
+                CloseModule(library);
                 continue;
             }
             if (!api->initialize(&graphics)) {
                 HostLog(BB_NATIVE_LOG_ERROR, id.c_str(), "graphics initialization failed");
-                FreeLibrary(library);
+                CloseModule(library);
                 continue;
             }
             mods.push_back({library, api, id});
@@ -147,12 +178,6 @@ void LoadConfigured(const BbNativeGraphicsV1& graphics) {
         HostLog(BB_NATIVE_LOG_ERROR, nullptr, error.what());
     }
 }
-#else
-void LoadConfigured(const BbNativeGraphicsV1&) {
-    if (std::getenv("BB_NATIVE_MODS_FILE"))
-        HostLog(BB_NATIVE_LOG_WARNING, nullptr, "native modules are currently supported on Windows only");
-}
-#endif
 
 uint32_t EventKind(uint32_t type) {
     switch (type) {

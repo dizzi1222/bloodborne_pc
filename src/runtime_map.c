@@ -2,14 +2,15 @@
  * Local observation only: no writes, game calls, hooks, or save access.
  * 1.09 layout facts cross-checked against bbhost's public engine documentation.
  */
+#ifndef _WIN32
+#define _GNU_SOURCE /* process_vm_readv */
+#endif
 #include "runtime_map.h"
+#include "runtime_safe_read.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 static uintptr_t world_slot;
 static uintptr_t menu_slot;
 static uintptr_t menu_main_slot,image_base,image_end;
@@ -44,13 +45,7 @@ void runtime_map_bind(void *image, uint64_t size) {
 }
 
 static int read_at(uintptr_t at,void *out,size_t bytes) {
-    if (!at || at<0x10000) return 0;
-#ifdef _WIN32
-    SIZE_T done=0;
-    return ReadProcessMemory(GetCurrentProcess(),(const void *)at,out,bytes,&done) && done==bytes;
-#else
-    (void)out;(void)bytes;return 0;
-#endif
+    return runtime_safe_read(at,out,bytes);
 }
 static uintptr_t pointer(uintptr_t at) {
     uintptr_t p=0;return read_at(at,&p,sizeof(p)) ? p : 0;
