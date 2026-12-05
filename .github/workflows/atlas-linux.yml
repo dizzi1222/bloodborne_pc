@@ -62,6 +62,8 @@ jobs:
       same_as_branch: ${{ steps.target.outputs.same_as_branch }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # resolve looks for the last commit outside .github
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.MOD_REF }}
