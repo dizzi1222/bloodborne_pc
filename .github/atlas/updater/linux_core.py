@@ -22,6 +22,29 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import ssl
+
+
+def _use_system_certificates() -> None:
+    """The one-file program carries the OpenSSL of the distribution it was built on (Ubuntu), which
+    looks for certificate authorities in that distribution's place. Elsewhere (Fedora, Bazzite,
+    SteamOS, Arch) point it at this system's bundle, before any HTTPS request."""
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return
+    default = ssl.get_default_verify_paths()
+    if (default.cafile and os.path.isfile(default.cafile)) or \
+            (default.capath and os.path.isdir(default.capath) and any(os.scandir(default.capath))):
+        return
+    for bundle in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt",
+                   "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem",
+                   "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"):
+        if os.path.isfile(bundle):
+            os.environ["SSL_CERT_FILE"] = bundle
+            return
+
+
+_use_system_certificates()
+
 from core import (UpdaterError, RootNotFound, download, ensure_free_space, http_json,  # noqa: F401
                   sha256_file, vcmp, vtuple)
 from i18n import tr
