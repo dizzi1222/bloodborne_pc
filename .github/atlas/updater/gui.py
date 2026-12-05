@@ -6,12 +6,17 @@ import ctypes
 import json
 import os
 import queue
+import subprocess
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import core
+if sys.platform.startswith("linux"):
+    import linux_core as core  # the Linux edition: AppImage + native modules
+else:
+    import core
 from i18n import tr
 
 BG = "#0f0d0b"
@@ -35,7 +40,10 @@ FONT_MONO = ("Consolas", 9)
 
 
 def pref_path() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "HuntersAtlasUpdater" / "config.json"
 
 
@@ -119,8 +127,10 @@ class App:
         plan_card.pack(fill="x", pady=(12, 0))
         inner = tk.Frame(plan_card, bg=PANEL, padx=16, pady=12)
         inner.pack(fill="x")
-        self.latest = self._row(inner, tr("Última versión oficial de bbport", "Latest official bbport"))
-        self.host_target = self._row(inner, tr("Último host Atlas compatible", "Latest compatible Atlas host"))
+        self.latest = self._row(inner, tr("Última versión oficial de bbport", "Latest official bbport")
+                                if os.name == "nt" else tr("Última versión Linux de SuperMedo", "Latest SuperMedo Linux build"))
+        self.host_target = self._row(inner, tr("Último host Atlas compatible", "Latest compatible Atlas host")
+                                     if os.name == "nt" else tr("Última edición Atlas para Linux", "Latest Atlas Linux edition"))
         self.summary = tk.Label(plan_card, text=tr("Buscando la última versión…", "Looking for the latest version…"), bg=PANEL, fg=MUTED,
                                 font=FONT_BODY, wraplength=690, justify="left", padx=16, pady=12)
         self.summary.pack(fill="x")
@@ -160,10 +170,14 @@ class App:
         self.log.tag_configure("error", foreground=RED)
         self.log.tag_configure("muted", foreground=MUTED)
 
-        tk.Label(body, text=tr("Las partidas, ajustes, mods y archivos FSR/DLSS/Seamless se conservan. "
-                               "Cada cambio crea un backup host-backup-atlas-*.",
-                               "Saves, settings, mods and FSR/DLSS/Seamless files are kept. "
-                               "Every change creates a host-backup-atlas-* backup."),
+        tk.Label(body, text=(tr("Las partidas, ajustes, mods y archivos FSR/DLSS/Seamless se conservan. "
+                                "Cada cambio crea un backup host-backup-atlas-*.",
+                                "Saves, settings, mods and FSR/DLSS/Seamless files are kept. "
+                                "Every change creates a host-backup-atlas-* backup.") if os.name == "nt" else
+                             tr("Edición Linux en ~/.local/share/bbport-atlas, aparte de la oficial. Las partidas, "
+                                "ajustes y mods se conservan; cada cambio guarda un backup en backups/.",
+                                "Linux edition in ~/.local/share/bbport-atlas, apart from the official build. Saves, "
+                                "settings and mods are kept; every change keeps a backup in backups/.")),
                  bg=BG, fg=MUTED, font=FONT_SMALL, wraplength=700, justify="left").pack(
             anchor="w", pady=(10, 0))
 
@@ -342,10 +356,8 @@ class App:
             return
         if not messagebox.askyesno(
                 tr("Restaurar backup", "Restore backup"),
-                tr("Se restaurará el último backup host-backup-atlas-* y se deshará el último "
-                   "cambio de host.\n\n¿Continuar?",
-                   "The latest host-backup-atlas-* backup will be restored, undoing the last "
-                   "host change.\n\nContinue?")):
+                tr("Se restaurará el último backup y se deshará el último cambio de host.\n\n¿Continuar?",
+                   "The latest backup will be restored, undoing the last host change.\n\nContinue?")):
             return
         self.set_busy(True)
         self.set_progress(-1, tr("Restaurando…", "Restoring…"))
@@ -361,7 +373,11 @@ class App:
 
     def open_folder(self) -> None:
         try:
-            os.startfile(self.root_path)
+            if os.name == "nt":
+                os.startfile(self.root_path)
+            else:
+                self.root_path.mkdir(parents=True, exist_ok=True)
+                subprocess.Popen(["xdg-open", str(self.root_path)])
         except Exception as exc:
             self.write(str(exc), "error")
 

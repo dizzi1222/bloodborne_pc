@@ -12,7 +12,10 @@ import json
 import sys
 from pathlib import Path
 
-import core
+if sys.platform.startswith("linux"):
+    import linux_core as core  # the Linux edition: AppImage + native modules
+else:
+    import core
 import i18n
 from i18n import tr
 

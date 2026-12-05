@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Spanish / English texts for the Hunter's Atlas updater.
 
-The language follows Windows (Spanish UI -> Spanish, anything else -> English).
+The language follows Windows, or the session's locale on Linux (Spanish -> Spanish,
+anything else -> English).
 ``--lang es|en`` or the HUNTERS_ATLAS_LANG environment variable override it.
 Every text is written in place as ``tr("español", "English")``.
 """
@@ -21,9 +22,19 @@ def _windows_language() -> str:
     return "es" if (lang_id & 0x3FF) == 0x0A else "en"  # LANG_SPANISH
 
 
+def _posix_language() -> str:
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        value = os.environ.get(name, "")
+        if value:
+            return "es" if value.lower().startswith("es") else "en"
+    return "en"
+
+
 def _initial() -> str:
     forced = os.environ.get("HUNTERS_ATLAS_LANG", "").strip().lower()[:2]
-    return forced if forced in LANGS else _windows_language()
+    if forced in LANGS:
+        return forced
+    return _windows_language() if os.name == "nt" else _posix_language()
 
 
 LANG = _initial()
