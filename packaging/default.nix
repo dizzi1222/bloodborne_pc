@@ -12,6 +12,10 @@ let
   # FSR 4.1.1 models are extracted from AMD's DLLs: never in a public package. BB_PACKAGE_FSR411=1
   # (appimage.sh runs nix with --impure) bundles the local fsr4_411 for one's own devices.
   fsr411 = builtins.getEnv "BB_PACKAGE_FSR411" == "1";
+  # Data directory name under XDG_DATA_HOME (appimage.sh runs nix with --impure): BB_PACKAGE_DATA_NAME
+  # gives an edition its own saves, mods and generated files beside the official build's "bbport"
+  # (the Hunter's Atlas edition: bbport-atlas). The launcher's settings stay shared.
+  dataName = let v = builtins.getEnv "BB_PACKAGE_DATA_NAME"; in if v == "" then "bbport" else v;
   assetDirs = [ "scripts" "patches" "fsr4_shaders" "launcher" ] ++ lib.optional fsr411 "fsr4_411";
   # Seamless co-op (launcher/bbport_yharnam.py), when the tree has it: its engine (this port's engine with
   # BBSC's co-op, built in its own tree; appimage.sh copies it from BB_SEAMLESS_OUT) and BBSC's program
@@ -136,7 +140,7 @@ pkgs.stdenv.mkDerivation {
       --set PYTHON ${startPython}/bin/python3 \
       --set BB_BUNDLED_VK_DRIVER_FILES ${icds} \
       --prefix PATH : ${lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.util-linux ]} \
-      --run 'export BB_DATA_DIR=''${BB_DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/bbport}; mkdir -p "$BB_DATA_DIR"'
+      --run 'export BB_DATA_DIR=''${BB_DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/${dataName}}; mkdir -p "$BB_DATA_DIR"'
     # The game alone, without the launcher (settings from the data directory's bbport.ini).
     makeShellWrapper ${pkgs.python3}/bin/python3 $out/bin/bbport-game \
       ${common}      --add-flags "$out/share/bbport/launcher/bbport_vulkan.py ${pkgs.bash}/bin/bash $out/share/bbport/run.sh" \
@@ -144,7 +148,7 @@ pkgs.stdenv.mkDerivation {
       --set PYTHON ${startPython}/bin/python3 \
       --set BB_BUNDLED_VK_DRIVER_FILES ${icds} \
       --prefix PATH : ${lib.makeBinPath [ pkgs.bash pkgs.coreutils ]} \
-      --run 'export BB_DATA_DIR=''${BB_DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/bbport}; mkdir -p "$BB_DATA_DIR"'
+      --run 'export BB_DATA_DIR=''${BB_DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/${dataName}}; mkdir -p "$BB_DATA_DIR"'
   '';
   meta.mainProgram = "bbport";
 }

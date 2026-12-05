@@ -1,0 +1,165 @@
+name: Build Hunter's Atlas (Linux)
+
+# The Linux edition of Hunter's Atlas: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with
+# the bbport native-mod host, its AppImage, and the mod's Linux module (hunters_atlas.so) built in
+# the same Nix environment, so the module needs exactly the libraries the game already loads.
+
+on:
+  push:
+    branches:
+      - atlas-linux
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      mod_ref:
+        description: 'Branch of the Hunter''s Atlas mod sources'
+        default: 'atlas-mod-linux'
+      release_tag:
+        description: 'Publish a pre-release with this tag (empty: build only)'
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atlas-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # nixos-unstable, 2026-12-01: shell.nix and packaging/default.nix take <nixpkgs> unpinned.
+  NIXPKGS_REV: c555305170f8bdcc9d420912c04cdf3d6d61d08c
+  MOD_REF: ${{ inputs.mod_ref || 'atlas-mod-linux' }}
+  APPIMAGE_NAME: Bloodborne-HuntersAtlas-Linux-x86_64.AppImage
+
+jobs:
+  build:
+    name: AppImage and hunters_atlas.so
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/.ghcup /usr/share/swift
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mod sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MOD_REF }}
+          path: mod
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/${{ env.NIXPKGS_REV }}.tar.gz
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Native-mod scripts tests
+        run: cd tests && python3 -m unittest -v test_native_mods
+
+      - name: Build the game (bb-probe, libbbgpu.so)
+        run: nix-shell shell.nix --run 'BB_IN_NIX_SHELL=1 bash build.sh'
+
+      - name: Build the mod's Linux module
+        run: |
+          nix-shell shell.nix --run '
+            set -e
+            cmake -S mod/source/bbport-native-mod -B out/mod -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build out/mod --parallel
+            cp out/mod/hunters_atlas.so out/hunters_atlas.so'
+
+      - name: Check the module
+        run: |
+          set -euo pipefail
+          echo '--- exported symbols'
+          exported=$(nm -D --defined-only out/hunters_atlas.so | awk '{print $3}' | grep -v '^$' | sort -u)
+          echo "$exported"
+          grep -qx 'bbport_native_mod_query' <<< "$exported" ||
+            { echo 'The module does not export bbport_native_mod_query' >&2; exit 1; }
+          if grep -vxE 'bbport_native_mod_query|_init|_fini|_edata|_end|__bss_start' <<< "$exported"; then
+            echo 'The module exports more than bbport_native_mod_query (listed above)' >&2; exit 1
+          fi
+          echo '--- needed libraries (all already loaded by the game)'
+          readelf -d out/hunters_atlas.so | grep NEEDED
+          game_needs=$(readelf -d out/gpu/libbbgpu.so out/bb-probe | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort -u)
+          for lib in $(readelf -d out/hunters_atlas.so | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+            case $lib in libc.so.*|libm.so.*|ld-linux*) continue ;; esac
+            grep -qx "$lib" <<< "$game_needs" || { echo "the game does not load $lib" >&2; exit 1; }
+          done
+          echo '--- loads and resolves (RTLD_NOW | RTLD_LOCAL)'
+          nix-shell shell.nix --run 'python3 -c "
+          import ctypes, os
+          lib = ctypes.CDLL(os.path.abspath(\"out/hunters_atlas.so\"), mode=os.RTLD_NOW | os.RTLD_LOCAL)
+          print(\"bbport_native_mod_query:\", lib.bbport_native_mod_query)"'
+
+      - name: AppImage (data in ~/.local/share/bbport-atlas)
+        run: |
+          BB_PACKAGE_DATA_NAME=bbport-atlas bash packaging/appimage.sh
+          mkdir -p dist
+          mv dist/Bloodborne-bbport-x86_64.AppImage "dist/$APPIMAGE_NAME"
+
+      - name: Mod package (Linux module and manifest)
+        run: |
+          set -euo pipefail
+          mkdir -p "pkg/Hunter's Atlas/native"
+          cp out/hunters_atlas.so "pkg/Hunter's Atlas/native/hunters_atlas.so"
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          folder = Path("pkg/Hunter's Atlas")
+          manifest = json.loads(Path('mod/bbport-native-mod.json').read_text(encoding='utf-8-sig'))
+          manifest['module_linux'] = 'native/hunters_atlas.so'
+          so = folder / 'native/hunters_atlas.so'
+          manifest.setdefault('integrity', {})['native/hunters_atlas.so'] = hashlib.sha256(so.read_bytes()).hexdigest()
+          (folder / 'bbport-native-mod.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(manifest['integrity'], indent=2))
+          PY
+          version=$(python3 -c "import json;print(json.load(open('mod/bbport-native-mod.json',encoding='utf-8-sig'))['version'])")
+          echo "MOD_VERSION=$version" >> "$GITHUB_ENV"
+          (cd pkg && zip -qr "../dist/Hunters-Atlas-$version-linux-module.zip" "Hunter's Atlas")
+          cp out/hunters_atlas.so dist/
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hunters-atlas-linux-module
+          path: |
+            dist/hunters_atlas.so
+            dist/Hunters-Atlas-*-linux-module.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hunters-atlas-linux-appimage
+          path: dist/${{ env.APPIMAGE_NAME }}
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Pre-release
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          cat > notes.md <<EOF
+          **Pre-release for testing.** Hunter's Atlas $MOD_VERSION on Linux, native (no Proton).
+
+          - \`$APPIMAGE_NAME\`: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with the bbport
+            native-mod host. Its data folder is \`~/.local/share/bbport-atlas\`, apart from the official
+            build's \`~/.local/share/bbport\`. Seamless co-op is not included in this build.
+          - \`Hunters-Atlas-$MOD_VERSION-linux-module.zip\`: \`native/hunters_atlas.so\` and the manifest with
+            \`module_linux\`; extract over an installed Hunter's Atlas $MOD_VERSION folder.
+          - Built from \`${GITHUB_SHA}\` (mod: \`$MOD_REF\`), nixpkgs \`$NIXPKGS_REV\`.
+          EOF
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "Hunter's Atlas $MOD_VERSION for Linux (test)" --notes-file notes.md \
+            "dist/$APPIMAGE_NAME" dist/hunters_atlas.so "dist/Hunters-Atlas-$MOD_VERSION-linux-module.zip" dist/SHA256SUMS.txt
