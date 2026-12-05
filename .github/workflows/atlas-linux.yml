@@ -1,8 +1,11 @@
 name: Build Hunter's Atlas (Linux)
 
-# The Linux edition of Hunter's Atlas: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with
-# the bbport native-mod host, its AppImage, and the mod's Linux module (hunters_atlas.so) built in
-# the same Nix environment, so the module needs exactly the libraries the game already loads.
+# The Linux edition of Hunter's Atlas: SuperMedo's latest Linux build with the bbport native-mod
+# host, its AppImage, and the mod's Linux module (hunters_atlas.so) built in the same Nix
+# environment, so the module needs exactly the libraries the game already loads.
+# Every 6 hours atlas-schedule.yml (on the default branch, where GitHub runs schedules) dispatches
+# it; it then looks for a newer SuperMedo Linux release or new Atlas commits, applies the Atlas Linux commits onto it (.github/atlas-linux/auto.py), builds and
+# publishes hunters-atlas-linux-v<mod>-<n>; the Linux updater installs it. A push only builds.
 
 on:
   push:
@@ -13,6 +16,13 @@ on:
       - '**.md'
   workflow_dispatch:
     inputs:
+      upstream_tag:
+        description: 'SuperMedo Linux release to build on (empty: the latest with a Linux AppImage)'
+        default: ''
+      force:
+        description: 'Build and publish even if that release and the Atlas commits are already published'
+        type: boolean
+        default: false
       mod_ref:
         description: 'Branch of the Hunter''s Atlas mod sources'
         default: 'atlas-mod-linux'
@@ -20,7 +30,7 @@ on:
         description: 'Branch of the updater sources (.github/atlas/updater)'
         default: 'atlas-ci-linux-updater'
       release_tag:
-        description: 'Publish a pre-release with this tag, hunters-atlas-linux-v<mod>-<n> (empty: build only)'
+        description: 'Release tag (empty: hunters-atlas-linux-v<mod>-<next>)'
         default: ''
 
 permissions:
@@ -41,8 +51,35 @@ env:
   DLL_RUN: '46952559547'
 
 jobs:
+  resolve:
+    name: SuperMedo's latest Linux release
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.target.outputs.build }}
+      target: ${{ steps.target.outputs.target }}
+      tag: ${{ steps.target.outputs.tag }}
+      atlas_tip: ${{ steps.target.outputs.atlas_tip }}
+      same_as_branch: ${{ steps.target.outputs.same_as_branch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MOD_REF }}
+          path: mod
+          sparse-checkout: bbport-native-mod.json
+          sparse-checkout-cone-mode: false
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/atlas-linux/auto.py resolve --mod-manifest mod/bbport-native-mod.json \
+            --upstream-tag "${{ inputs.upstream_tag }}" --release-tag "${{ inputs.release_tag }}" \
+            ${{ inputs.force && '--force' || '' }}
+
   build:
     name: AppImage and hunters_atlas.so
+    needs: resolve
+    if: ${{ needs.resolve.outputs.build == 'true' || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
 
@@ -56,6 +93,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
+
+      - name: Atlas Linux commits onto ${{ needs.resolve.outputs.target }}
+        if: ${{ needs.resolve.outputs.same_as_branch != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 .github/atlas-linux/auto.py prepare --upstream-tag "${{ needs.resolve.outputs.target }}"
+          git submodule update --init --recursive
+          git log --oneline -12
 
       - name: Mod sources
         uses: actions/checkout@v4
@@ -171,6 +221,8 @@ jobs:
 
   updater:
     name: HuntersAtlasUpdater (Linux)
+    needs: resolve
+    if: ${{ needs.resolve.outputs.build == 'true' || github.event_name == 'push' }}
     # Ubuntu 22.04 (glibc 2.35): the one-file program runs on older distributions too.
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -199,9 +251,9 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Pre-release
-    if: ${{ inputs.release_tag != '' }}
-    needs: [build, updater]
+    name: Release
+    if: ${{ github.event_name != 'push' && needs.resolve.outputs.build == 'true' }}
+    needs: [resolve, build, updater]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -211,27 +263,34 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          BASE: ${{ needs.resolve.outputs.target }}
+          ATLAS_TIP: ${{ needs.resolve.outputs.atlas_tip }}
         run: |
           set -euo pipefail
           cd dist
           zip=$(ls Hunters-Atlas-*-native-modules.zip)
           version=${zip#Hunters-Atlas-}; version=${version%-native-modules.zip}
+          # What the updater and the next scheduled run read: the SuperMedo base and the Atlas commits.
+          printf '{\n  "base": "%s",\n  "atlas_tip": "%s",\n  "mod_version": "%s",\n  "nixpkgs": "%s"\n}\n' \
+            "$BASE" "$ATLAS_TIP" "$version" "$NIXPKGS_REV" > atlas-linux.json
           rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
           cat > ../notes.md <<EOF
-          **Pre-release for testing.** Hunter's Atlas $version on Linux, native (no Proton).
+          Hunter's Atlas $version on Linux, native (no Proton), on SuperMedo's **$BASE**.
 
-          **Easiest:** download \`HuntersAtlasUpdater-linux-x86_64.tar.gz\`, extract it and open \`HuntersAtlasUpdater\`.
-          It installs everything below into \`~/.local/share/bbport-atlas\` (apart from the official build's
-          \`~/.local/share/bbport\`), copies your saves from the official build the first time, enables the mod
-          and adds "Bloodborne · Hunter's Atlas" to the applications menu.
+          **Install or update:** download \`HuntersAtlasUpdater-linux-x86_64.tar.gz\`, extract it and open
+          \`HuntersAtlasUpdater\`. It installs everything below into \`~/.local/share/bbport-atlas\` (apart from
+          the official build's \`~/.local/share/bbport\`), copies your saves from the official build the first
+          time, enables the mod and adds "Bloodborne · Hunter's Atlas" to the applications menu. Later
+          updates: open "Hunter's Atlas Updater" from the menu.
 
-          - \`$APPIMAGE_NAME\`: SuperMedo's Linux beta (linux-seamless-beta.1 sources) with the bbport native-mod
-            host. Data folder: \`~/.local/share/bbport-atlas\`. Seamless co-op is not included in this build.
+          - \`$APPIMAGE_NAME\`: SuperMedo's $BASE with the bbport native-mod host. Data folder:
+            \`~/.local/share/bbport-atlas\`. Seamless co-op is not included in this build.
           - \`Hunters-Atlas-$version-native-modules.zip\`: \`hunters_atlas.so\` (Linux), the published $version
             \`hunters_atlas.dll\` (Windows) and the manifest with both. Extract it over the Hunter's Atlas mod
             folder (maps and art: the 0.1.2 mod package, unchanged).
-          - Built from \`${GITHUB_SHA}\` (mod: \`$MOD_REF\`, updater: \`$UPDATER_REF\`), nixpkgs \`$NIXPKGS_REV\`.
+          - Built automatically from SuperMedo's \`$BASE\` and the Atlas Linux commits (\`${ATLAS_TIP:0:10}\`,
+            mod: \`$MOD_REF\`, updater: \`$UPDATER_REF\`), nixpkgs \`$NIXPKGS_REV\`.
           EOF
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-            --title "Hunter's Atlas $version for Linux (test)" --notes-file ../notes.md *
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest=false --target "$GITHUB_SHA" \
+            --title "Hunter's Atlas $version for Linux ($BASE)" --notes-file ../notes.md *
