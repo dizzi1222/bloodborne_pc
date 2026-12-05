@@ -72,6 +72,17 @@ if ! start_step before-view --game "$game" --out "$out" --config "$BB_CONFIG" --
     echo 'Start: the menu layers were not made; the game starts without them' >&2
     without_port_layers
 fi
+# Native mods (Hunter's Atlas: scripts/native_mods.py, as run.py does on Windows): the enabled ones
+# in mods.json whose manifest has a Linux module, checked against the original eboot.bin, give the
+# launch list (BB_NATIVE_MODS_FILE) and their variables. A failed step starts the game without them.
+if native_env=$("$PYTHON" scripts/native_mods.py --mods-dir "${BB_MODS_DIR:-$data/mods}" \
+        --config "${BB_MODS_CONFIG:-$data/mods.json}" --game "$original_game" --out "$out" \
+        --enabled "${BB_MODS_ENABLED:-1}"); then
+    eval "$native_env"
+else
+    echo 'Native mods: not prepared; the game starts without them' >&2
+    unset BB_NATIVE_MODS_FILE
+fi
 mod_args=(--out "$out" --mods-dir "${BB_MODS_DIR:-$data/mods}" --config "${BB_MODS_CONFIG:-$data/mods.json}"
     --enabled "${BB_MODS_ENABLED:-1}")
 # Seamless co-op (bbport_yharnam.environment): the game's -mods folder (the co-op event files) over the player's

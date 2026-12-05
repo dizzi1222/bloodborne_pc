@@ -34,6 +34,21 @@ EXTRA_SUFFIXES = {'', '.txt', '.md', '.ini', '.json', '.pdf', '.rtf', '.nfo', '.
 ARCHIVE_SUFFIXES = {'.zip', '.7z', '.rar'}
 NATIVE_MANIFEST = 'bbport-native-mod.json'
 NATIVE_ID = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
+# The manifest key naming this system's module and the suffix it must have: `module` is the
+# Windows DLL (as hosts before Linux support read it), `module_linux` the Linux shared object.
+# A Windows host ignores `module_linux`, so one mod folder can carry both builds.
+NATIVE_MODULE_KEY, NATIVE_MODULE_SUFFIX = (('module', '.dll') if os.name == 'nt'
+                                           else ('module_linux', '.so'))
+
+
+def native_module(data):
+    """This system's module path from a native manifest (relative to the mod folder)."""
+    module = data.get(NATIVE_MODULE_KEY)
+    if not isinstance(module, str) or not module.lower().endswith(NATIVE_MODULE_SUFFIX):
+        if os.name == 'nt':
+            raise ValueError('native manifest module must be a DLL path')
+        raise ValueError('native manifest has no Linux module (module_linux, a .so path)')
+    return module
 
 
 def native_manifest(folder):
@@ -55,9 +70,7 @@ def native_manifest(folder):
         raise ValueError('native manifest has an invalid name')
     if data.get('native_api') != 1:
         raise ValueError('native mod needs an unsupported host API')
-    module = data.get('module')
-    if not isinstance(module, str) or not module.lower().endswith('.dll'):
-        raise ValueError('native manifest module must be a DLL path')
+    module = native_module(data)
     relative = Path(module)
     if relative.is_absolute() or not relative.parts or any(part in ('', '.', '..') for part in relative.parts):
         raise ValueError('native manifest module path escapes its mod folder')

@@ -24,12 +24,14 @@ class NativeModTests(unittest.TestCase):
         self.module = self.folder / 'native' / 'hunters_atlas.dll'
         self.module.parent.mkdir()
         self.module.write_bytes(b'fixture dll')
+        self.module.with_suffix('.so').write_bytes(b'fixture so')
         self.asset = self.folder / 'assets' / 'maps'
         self.asset.mkdir(parents=True)
         self.game_hash = hashlib.sha256(b'game').hexdigest()
         self.manifest = {
             'schema': 1, 'id': 'hunters-atlas', 'name': "Hunter's Atlas",
             'native_api': 1, 'module': 'native/hunters_atlas.dll',
+            'module_linux': 'native/hunters_atlas.so',
             'game_executables': [self.game_hash],
             'environment': {'BB_ATLAS_ENABLED': '1',
                             'BB_MAP_DIR': {'path': 'assets/maps'}},
@@ -71,16 +73,27 @@ class NativeModTests(unittest.TestCase):
         self.assertNotIn('BB_ATLAS_ENABLED', environment)
 
     def test_path_escape_is_rejected_during_discovery(self):
-        self.manifest['module'] = '../outside.dll'
+        self.manifest[mods.NATIVE_MODULE_KEY] = '../outside' + mods.NATIVE_MODULE_SUFFIX
         self.write_manifest()
         self.assertEqual(mods.discover(self.mods), [])
         self.assertIn('escapes', mods.unrecognized(self.mods)[0][1])
 
     def test_integrity_failure_is_rejected(self):
-        self.manifest['integrity'] = {'native/hunters_atlas.dll': '0' * 64}
+        self.manifest['integrity'] = {self.manifest[mods.NATIVE_MODULE_KEY]: '0' * 64}
         self.write_manifest()
         self.assertIsNone(native_mods.prepare(self.mods, None, self.game_hash,
                                               self.out, {}))
+
+    def test_this_systems_module_is_loaded(self):
+        launch = json.loads(native_mods.prepare(self.mods, None, self.game_hash,
+                                                self.out, {}).read_text(encoding='utf-8'))
+        self.assertTrue(launch['mods'][0]['module'].endswith(mods.NATIVE_MODULE_SUFFIX))
+
+    def test_package_without_this_systems_module_is_not_a_mod(self):
+        del self.manifest[mods.NATIVE_MODULE_KEY]
+        self.write_manifest()
+        self.assertEqual(mods.discover(self.mods), [])
+        self.assertIsNone(native_mods.prepare(self.mods, None, self.game_hash, self.out, {}))
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 
-from mods import native_manifest, selected
+from mods import native_manifest, native_module, selected
 
 ENVIRONMENT_NAME = re.compile(r'^BB_[A-Z0-9_]{1,63}$')
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
@@ -79,7 +79,7 @@ def validate(root, manifest, game_sha256):
         path = contained(root, relative, f'integrity file {relative}')
         if not path.is_file() or digest(path) != expected:
             raise ValueError(f'integrity check failed: {relative}')
-    module = contained(root, manifest['module'], 'module')
+    module = contained(root, native_module(manifest), 'module')
     if not module.is_file():
         raise ValueError('module is not a regular file')
     return module, environment(root, manifest)
@@ -137,3 +137,39 @@ def prepare(root, config, game_sha256, out, env, enabled=True):
     env['BB_NATIVE_MODS_FILE'] = str(target.resolve())
     print('Native mods: ' + ', '.join(entry['id'] for entry in entries))
     return target
+
+
+def shell_main(argv=None):
+    """Linux start (run.sh): prepare the selected native mods and print the environment changes
+    as Bash `export`/`unset` lines for `eval`. Messages go to stderr; stdout is only the lines."""
+    import argparse
+    import contextlib
+    import shlex
+    import sys
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mods-dir', required=True)
+    parser.add_argument('--config', required=True, help='mods.json (enabled/order list)')
+    parser.add_argument('--game', required=True, help="the original game folder (its eboot.bin)")
+    parser.add_argument('--out', required=True)
+    parser.add_argument('--enabled', default='1')
+    args = parser.parse_args(argv)
+    try:
+        game_sha256 = digest(Path(args.game) / 'eboot.bin')
+    except OSError:
+        game_sha256 = None
+    before = dict(os.environ)
+    env = dict(before)
+    with contextlib.redirect_stdout(sys.stderr):
+        prepare(args.mods_dir, args.config, game_sha256, args.out, env, enabled=args.enabled == '1')
+    for name in sorted(set(before) - set(env)):
+        if ENVIRONMENT_NAME.fullmatch(name) or name == 'BB_NATIVE_MODS_FILE':
+            print(f'unset {name}')
+    for name in sorted(env):
+        if env[name] != before.get(name) and (ENVIRONMENT_NAME.fullmatch(name) or name == 'BB_NATIVE_MODS_FILE'):
+            print(f'export {name}={shlex.quote(env[name])}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(shell_main())
