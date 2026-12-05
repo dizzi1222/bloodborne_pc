@@ -230,6 +230,20 @@ def mod_integrity(folder: Path) -> tuple[bool, bool]:
     return modules_ok, data_ok
 
 
+def merge_settings(user: Path, packaged: Path) -> None:
+    """Writes into `packaged` the player's settings.ini plus every key the package's default has and
+    the player's file lacks (menu_swap=1 in 0.1.3: without it D-pad right opened the map in menus)."""
+    def keys(text: str) -> list[str]:
+        return [line.split("=", 1)[0].strip() for line in text.splitlines() if "=" in line]
+    mine = user.read_text(encoding="utf-8", errors="replace")
+    default = packaged.read_text(encoding="utf-8", errors="replace") if packaged.is_file() else ""
+    have = set(keys(mine))
+    added = [line.strip() for line in default.splitlines() if "=" in line and line.split("=", 1)[0].strip() not in have]
+    text = mine if mine.endswith("\n") or not mine else mine + "\n"
+    packaged.parent.mkdir(parents=True, exist_ok=True)
+    packaged.write_text(text + "".join(line + "\n" for line in added), encoding="utf-8")
+
+
 def _extract(archive: Path, dest: Path) -> None:
     """Extracts a zip, refusing paths that leave `dest`."""
     dest = dest.resolve()
@@ -485,8 +499,8 @@ class Updater:
                 target = staged / item.relative_to(source)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, target)
-        if user_settings.is_file():  # the player's map settings stay
-            shutil.copy2(user_settings, staged / "config" / "settings.ini")
+        if user_settings.is_file():  # the player's map settings stay; new keys come from the package
+            merge_settings(user_settings, staged / "config" / "settings.ini")
         modules_ok, data_ok = mod_integrity(staged)
         if not (modules_ok and data_ok):
             raise UpdaterError(tr("El mod preparado no pasa su propia verificación de integridad; no se cambió nada.",
