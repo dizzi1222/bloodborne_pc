@@ -1,0 +1,7 @@
+/* Linux: the module's only exported symbol (CMakeLists.txt). */
+{
+  global:
+    bbport_native_mod_query;
+  local:
+    *;
+};

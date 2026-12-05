@@ -14,7 +14,9 @@
 
 #include <SDL3/SDL.h>
 #include <vulkan/vulkan.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -206,9 +208,14 @@ int Initialize(const BbNativeGraphicsV1* graphics) {
             BbMap::SetTitleFont(font);
     }
 
+#ifdef _WIN32
     HMODULE vulkan = GetModuleHandleW(L"vulkan-1.dll");
     auto get_instance_proc = vulkan ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(
         GetProcAddress(vulkan, "vkGetInstanceProcAddr")) : nullptr;
+#else
+    // The module links the Vulkan loader the game already has loaded (libvulkan.so.1).
+    PFN_vkGetInstanceProcAddr get_instance_proc = vkGetInstanceProcAddr;
+#endif
     struct Loader { PFN_vkGetInstanceProcAddr get; VkInstance instance; } loader{
         get_instance_proc, reinterpret_cast<VkInstance>(graphics->instance)};
     if (!get_instance_proc || !ImGui_ImplVulkan_LoadFunctions(graphics->vulkan_api_version,
