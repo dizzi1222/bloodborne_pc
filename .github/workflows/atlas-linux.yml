@@ -107,6 +107,11 @@ jobs:
           lib = ctypes.CDLL(os.path.abspath(\"out/hunters_atlas.so\"), mode=os.RTLD_NOW | os.RTLD_LOCAL)
           print(\"bbport_native_mod_query:\", lib.bbport_native_mod_query)"'
 
+      - name: FSR 4 assets (fsr4_shaders, packaged as in the official AppImage)
+        # Q2RTX's build of AMD's MIT FSR 4 source at a fixed commit (tools/fetch_fsr4_assets.sh); in
+        # nix-shell spirv-cross and glslang also make the faster post passes (fsr4_shaders/opt).
+        run: nix-shell shell.nix --run 'bash tools/fetch_fsr4_assets.sh'
+
       - name: AppImage (data in ~/.local/share/bbport-atlas)
         run: |
           BB_PACKAGE_DATA_NAME=bbport-atlas bash packaging/appimage.sh
