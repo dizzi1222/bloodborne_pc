@@ -1,0 +1,26 @@
+name: Hunter's Atlas schedule
+
+# GitHub runs scheduled workflows only from the default branch (this one). Every 6 hours this
+# dispatches the Hunter's Atlas builds on their own branches; each one checks SuperMedo's latest
+# release and builds and publishes only when there is something new:
+# - atlas-host.yml on atlas-ci: the Windows host for SuperMedo's latest Windows release.
+# - atlas-linux.yml on atlas-linux: the Linux edition for SuperMedo's latest Linux release.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Dispatch the Atlas builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run atlas-host.yml -R "$GITHUB_REPOSITORY" --ref atlas-ci
+          gh workflow run atlas-linux.yml -R "$GITHUB_REPOSITORY" --ref atlas-linux
